@@ -1,4 +1,4 @@
-# authtracker
+# authtracker <img align="right" src="https://raw.githubusercontent.com/phospheneai/authtracker/main/docs/assets/made-at-authenta.png" alt="Made at Authenta" height="36">
 
 [![PyPI](https://img.shields.io/badge/PyPI-authtracker-blue)](https://pypi.org/project/authtracker/)
 [![License](https://img.shields.io/pypi/l/authtracker?color=brightgreen)](https://github.com/phospheneai/authtracker/blob/main/LICENSE)
