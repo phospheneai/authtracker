@@ -174,7 +174,14 @@ class MlflowBackend(Backend):
         from mlflow.store.artifact.artifact_repository_registry import get_artifact_repository
         get_artifact_repository(self.client.get_run(run_id).info.artifact_uri).delete_artifacts(name)
 
+    def load_folder(self, path):
+        return mlflow.pyfunc.load_model(path)
+
     def download(self, uri, folder):
+        if uri.startswith("models:/m-"):               # MLflow cannot address a file inside a logged model this way
+            model_id, _, inside = uri[len("models:/"):].partition("/")
+            if inside:
+                uri = f"{self.client.get_logged_model(model_id).artifact_location}/{inside}"
         return mlflow.artifacts.download_artifacts(artifact_uri=uri, dst_path=folder)
 
     def find_run(self, experiment, name, tags, parent_id):

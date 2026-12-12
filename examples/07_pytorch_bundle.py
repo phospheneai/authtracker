@@ -70,7 +70,7 @@ for needed in ("architecture.py", "weights.pth", "inference.py", "requirements.t
 ok("architecture.py, weights.pth, inference.py, requirements.txt and bundle.json are all there")
 
 section("3. Load it back: your own class, with its weights")
-loaded = at.load(MODEL, "production")
+loaded = at.load_model(MODEL, "production")
 assert type(loaded).__name__ == "Classifier"
 with torch.no_grad():
     assert torch.allclose(loaded(X_val), net(X_val), atol=1e-6)
@@ -95,7 +95,7 @@ at.finish()
 assert int(v2) == int(v1) + 1
 ok(f"version {v2} saved from the fine-tuned model (accuracy {accuracy2:.3f})")
 at.promote(MODEL, v2, "production")
-newer = at.load(MODEL, "production")
+newer = at.load_model(MODEL, "production")
 with torch.no_grad():
     assert torch.allclose(newer(X_val), loaded(X_val), atol=1e-6)
     assert not torch.allclose(newer(X_val), net(X_val), atol=1e-6), "version 2 must differ from version 1"

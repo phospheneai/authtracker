@@ -113,6 +113,10 @@ class Backend(ABC):
         """Permanently delete the file `name` from the run."""
         raise self._unsupported("deleting files")
 
+    def load_folder(self, path: str) -> Any:
+        """Load a library model (sklearn, ...) already downloaded to `path`."""
+        raise self._unsupported("loading models")
+
     def download(self, uri: str, folder: str) -> str:
         """Copy what `uri` points at (`runs:/<run_id>/<file>` or `models:/<name>@<alias>`) into `folder` and
         return the local path."""

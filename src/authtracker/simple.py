@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, Mapping, Optional, Union
 
 from . import alerts as _alerts
-from . import bundle, configfile, retention, uploads
+from . import bundle, configfile, registry, retention, uploads
 from . import dataset as dataset_module
 from .errors import AuthTrackerError, ValidationError
 from .run import Run
@@ -196,6 +196,20 @@ def restore(name: str, folder: Optional[str] = None) -> Optional[str]:
     """
     uploads.wait()
     return current_run().restore(name, folder)
+
+
+def load_file(name: str, folder: Optional[str] = None) -> Optional[str]:
+    """Get a saved file and return its local path.
+
+        load_file("epoch2.pth")                    a file your current run saved earlier (None if it has none)
+        load_file("runs:/<run_id>/epoch2.pth")     a file from any run, on any machine, with no run open
+        load_file("models:/churn@production")      the files of a model version
+
+    `folder` is where to put it (default: a new temporary folder). Models are loaded with `load_model`.
+    """
+    if name.startswith(("runs:/", "models:/")):
+        return registry.download(name, folder)
+    return restore(name, folder)
 
 
 def watch(model: Any, every: int = 100) -> Any:

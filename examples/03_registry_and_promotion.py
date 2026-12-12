@@ -74,8 +74,8 @@ ok(f"rollback: production is version {back} again")
 
 section("4. Load by alias, never by run id")
 at.configure(None)
-production = at.load(MODEL, "production")
-staging = at.load(MODEL, "staging")
+production = at.load_model(MODEL, "production")
+staging = at.load_model(MODEL, "staging")
 same = np.array_equal(np.asarray(production.predict(X_test)), np.asarray(staging.predict(X_test)))
 assert same, "staging and production both point at the best version"
 score = f1_score(y_test, np.asarray(production.predict(X_test)))

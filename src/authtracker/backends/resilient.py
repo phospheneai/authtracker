@@ -337,6 +337,9 @@ class ResilientBackend(Backend):
     def delete_artifact(self, run_id, name):
         return self._read("delete_artifact", lambda: self.inner.delete_artifact(self._res(run_id), name), run_id)
 
+    def load_folder(self, path):
+        return self._read("load_folder", lambda: self.inner.load_folder(path))
+
     def download(self, uri, folder):
         return self._read("download", lambda: self.inner.download(uri, folder))
 

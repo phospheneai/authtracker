@@ -1,5 +1,6 @@
 import dataclasses
 import json
+from pathlib import Path
 import logging
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -163,7 +164,8 @@ def test_the_saved_model_says_which_image_it_was_made_in(tmp_path, s):
     run_id = at.current_run().id
     at.log_model(torch.nn.Linear(2, 2), flavor="pickle", check=False)
     at.finish()
-    manifest = json.loads((get_backend(s).inner._artifacts(run_id) / "model_bundle" / "bundle.json").read_text())
+    folder = get_backend(s).get_run(run_id)["tags"]["authtracker.model_uri"]
+    manifest = json.loads((Path(folder) / "bundle.json").read_text())
     assert manifest["container"]["digest"] == DIGEST and manifest["container"]["pinned"] == "true"
 
 

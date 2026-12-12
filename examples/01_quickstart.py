@@ -38,7 +38,7 @@ best = at.best_run(MODEL, EXPERIMENT, metric="accuracy")
 print(f"  best run: {best['name']}  accuracy={best['metrics']['accuracy']:.4f}")
 version = at.register(best)
 at.promote(MODEL, version, "production")
-model = at.load(MODEL, "production")                         # by alias, never by run id
+model = at.load_model(MODEL, "production")                         # by alias, never by run id
 predictions = np.asarray(model.predict(X_test))
 accuracy = float((predictions == y_test).mean())
 assert abs(accuracy - best["metrics"]["accuracy"]) < 1e-9, "the loaded model must behave like the logged one"

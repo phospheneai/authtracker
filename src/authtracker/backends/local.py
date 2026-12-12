@@ -87,27 +87,32 @@ class LocalBackend(Backend):
     def log_artifact(self, run_id, path):
         shutil.copy(path, self._artifacts(run_id) / Path(path).name)
 
+    def _new_model_path(self, run_id: str, name: str) -> Path:
+        """A place for one more model of this run. Each has its own folder, so it never overwrites an earlier one
+        (which a registered version may point at)."""
+        folder = self._artifacts(run_id) / f"model-{uuid.uuid4().hex[:8]}"
+        folder.mkdir()
+        return folder / name
+
+    def _set_model(self, run_id: str, path: Path) -> str:
+        self.set_tags(run_id, {TAG_MODEL_URI: str(path)})
+        return str(path)
+
     def log_model(self, run_id, model, flavor, **kwargs):
-        target = self._artifacts(run_id) / "model.pkl"
+        target = self._new_model_path(run_id, "model.pkl")
         with open(target, "wb") as f:
             pickle.dump(model, f)
-        uri = str(target)
-        self.set_tags(run_id, {TAG_MODEL_URI: uri})
-        return uri
+        return self._set_model(run_id, target)
 
     def log_model_dir(self, run_id, local_dir):
-        target = self._artifacts(run_id) / "model_bundle"
-        shutil.copytree(local_dir, target, dirs_exist_ok=True)
-        uri = str(target)
-        self.set_tags(run_id, {TAG_MODEL_URI: uri})
-        return uri
+        target = self._new_model_path(run_id, "model_bundle")
+        shutil.copytree(local_dir, target)
+        return self._set_model(run_id, target)
 
     def log_model_files(self, run_id, local_dir):
-        target = self._artifacts(run_id) / "model_files"
-        shutil.copytree(local_dir, target, dirs_exist_ok=True)
-        uri = str(target)
-        self.set_tags(run_id, {TAG_MODEL_URI: uri})
-        return uri
+        target = self._new_model_path(run_id, "model_files")
+        shutil.copytree(local_dir, target)
+        return self._set_model(run_id, target)
 
     def download_model_files(self, name, alias, dst=None):
         import tempfile
@@ -167,6 +172,10 @@ class LocalBackend(Backend):
     def delete_artifact(self, run_id, name):
         (self._artifacts(run_id) / Path(name).name).unlink()
 
+    def load_folder(self, path):
+        with open(path, "rb") as f:
+            return pickle.load(f)
+
     def download(self, uri, folder):
         source = self._locate(uri)
         if not source.exists():
@@ -183,15 +192,17 @@ class LocalBackend(Backend):
         if scheme == "runs":
             run_id, _, name = rest.partition("/")
             return self._artifacts(run_id) / name
-        name, _, alias = rest.partition("@")
-        if alias:
+        if "@" in rest:                       # <name>@<alias>[/<file>]
+            name, _, rest = rest.partition("@")
+            alias, _, inside = rest.partition("/")
             version = self.get_alias(name, alias)
-        else:
-            name, _, version = rest.partition("/")
+        else:                                 # <name>/<version>[/<file>]
+            name, _, rest = rest.partition("/")
+            version, _, inside = rest.partition("/")
         entry = self._registry().get(name, {}).get("versions", {}).get(version)
         if entry is None:
             raise BackendError(f"Nothing found at {uri}")
-        return Path(entry["uri"])
+        return Path(entry["uri"]) / inside
 
     def _summary(self, run: dict) -> Dict[str, Any]:
         return {

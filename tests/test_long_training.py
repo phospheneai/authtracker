@@ -185,6 +185,7 @@ def test_a_library_model_object_cannot_be_logged_in_the_background(s, tmp_path):
         at.log_model(object(), background=True)
 
 
+@pytest.mark.spawns_process
 def test_a_script_that_ends_without_finish_still_uploads(s, tmp_path):
     (tmp_path / "w.pth").write_text("x" * 100_000)
     script = textwrap.dedent(f"""
@@ -294,7 +295,9 @@ def killed_while_uploading(s, tmp_path, save="at.save('latest.pth', background=T
     return result.stdout.split()[-1]
 
 
-needs_sigkill = pytest.mark.skipif(sys.platform == "win32", reason="SIGKILL")
+def needs_sigkill(test):
+    """A test that starts a process and kills it: not on Windows, and slow enough with MLflow to leave out of releases."""
+    return pytest.mark.spawns_process(pytest.mark.skipif(sys.platform == "win32", reason="SIGKILL")(test))
 
 
 def leftovers(tmp_path):

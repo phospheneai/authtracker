@@ -60,6 +60,10 @@ Outages
 - If the server stays down, operations are queued on disk. `authtracker sync` uploads them later.
 - A down server never stops training.
 
+Loading
+- `at.load_model`: by name and label, version number or model address; `weights=False` fetches only the network.
+- `at.load_file`: a saved file, from the current run or by address.
+
 Long runs
 - `at.save` / `at.log_model` with `background=True`: snapshot, then upload in order without blocking training.
 - A background upload cut short by `kill -9` or out-of-memory is finished on resume, or by `authtracker sync`.

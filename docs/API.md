@@ -8,12 +8,12 @@ import authtracker as at
 ```
 
 Public names: `init`, `start`, `log`, `save`, `log_model`, `restore`, `watch`, `finish`, `set_tags`, `current_run`, `alert`,
-`best_run`, `register`, `promote`, `rollback`, `load`, `export_model`, `import_model`, `export_all`, `import_all`, `load_bundle`, `run`, `Run`, `Settings`,
+`best_run`, `register`, `promote`, `rollback`, `load_model`, `load_file`, `load`, `export_model`, `import_model`, `export_all`, `import_all`, `load_bundle`, `run`, `Run`, `Settings`,
 `download`, `configure`, `get_settings`, `set_tracking_uri`, `get_tracking_uri`, and the errors `AuthTrackerError`, `ValidationError`, `PromotionError`,
 `BackendError`, `UnsupportedError`, `ConfigError`.
 
 - [Tracking](#tracking): `init`, `start`, `log`, `save`, `log_model`, `restore`, `watch`, `set_tags`, `finish`, `current_run`
-- [Versioning](#versioning): `best_run`, `register`, `promote`, `rollback`, `load`
+- [Versioning](#versioning): `best_run`, `register`, `promote`, `rollback`, `load_model`, `load_file`
 - [Moving a model](#moving-a-model-between-stores): `export_model`, `import_model`, `export_all`, `import_all`
 - [Bundles](#bundles): `save(flavor="bundle")`, `load_bundle`
 - [The `with` API](#the-with-api): `run`, `Run`
@@ -215,12 +215,51 @@ the promotion rules or `PromotionError` is raised. The previous holder is rememb
 Moves `alias` back to the version it held before the last `promote`. Returns that version.
 Raises `PromotionError` when there is nothing to go back to.
 
-### `at.load(name, alias="production", *, device="cpu", pickle=False)`
+### `at.load_model(name, alias="production", *, weights=True, device="cpu", pickle=False)`
 
-Loads a model by alias, never by run id. A bundle comes back as your own `torch.nn.Module` (on `device`,
-in eval mode). A model stored as files (`at.log_model("weights.pth")` or a folder) comes back as the path of a new
-folder holding them, which is yours to use and delete. Any other model comes back as an MLflow model with `predict()`. `pickle=True` is needed to
-load a model saved with `flavor="pickle"` (it runs code from the file).
+Loads a model, ready to use. `name` is a registered model's name, or the address `log_model` returned (registered or
+not). `alias` is a label or a version number.
+
+```python
+model = at.load_model("churn")                     # the version labelled "production"
+model = at.load_model("churn", "staging")          # another label
+model = at.load_model("churn", 3)                  # a version number
+model = at.load_model(uri)                         # a logged model, not registered
+```
+
+| What was logged | What you get |
+|---|---|
+| a PyTorch bundle | your own `torch.nn.Module`, on `device`, in eval mode |
+| a file or folder | the path of a new folder holding the files, which is yours to use and delete |
+| sklearn and other library models | an MLflow model with `predict()` |
+
+`pickle=True` is needed for a model saved with `flavor="pickle"` (it runs code from the file).
+
+**`weights=False`** (bundles only) downloads everything except the weights and returns the network with **random**
+weights, for your own `load_state_dict`:
+
+```python
+model = at.load_model("churn", weights=False)
+model.load_state_dict(torch.load(at.load_file("runs:/<run_id>/epoch2.pth")))
+```
+
+A pickled model cannot be loaded without its weights.
+
+### `at.load(name, alias="production", ...)`
+
+The earlier name of `load_model`. It does the same and keeps working.
+
+### `at.load_file(name, folder=None)`
+
+Gets a saved file and returns its local path.
+
+```python
+path = at.load_file("epoch2.pth")                  # a file your current run saved (None if it has none)
+path = at.load_file("runs:/<run_id>/epoch2.pth")   # a file from any run, on any machine, with no run open
+```
+
+`models:/<name>@<alias>` gives the files of a model version. `folder` defaults to a new temporary folder.
+`at.restore` and `at.download` do the same jobs and keep working.
 
 ---
 

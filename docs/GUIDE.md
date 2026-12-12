@@ -52,7 +52,7 @@ at.log_model("weights.pth")                                    # a file or folde
 best = at.best_run("churn", "baseline", metric="f1")  # mode="min" for losses
 version = at.register(best)                           # a new model version
 at.promote("churn", version, "production")            # alias; gated by your rules, see Settings
-model = at.load("churn", "production")                # by alias, never by run id
+model = at.load_model("churn", "production")                # by alias, never by run id
 at.rollback("churn")                                  # production -> the previous version
 ```
 
@@ -89,7 +89,7 @@ path = at.restore("ckpt.pt")                          # that run's last saved ch
 **PyTorch**
 ```python
 at.watch(net, every=100)                              # gradient norm per layer, as metrics
-net = at.load("churn", "production")                  # a bundle comes back as your own class
+net = at.load_model("churn", "production")                  # a bundle comes back as your own class
 net = at.load_bundle("downloaded-folder")             # a bundle with no server
 ```
 
@@ -172,7 +172,7 @@ for C in (0.1, 1.0, 10.0):
 
 at.register()                                     # a version of the current run's model
 at.promote("model1", 1, "production")
-print(at.load("model1", "production").predict([[3]]))
+print(at.load_model("model1", "production").predict([[3]]))
 ```
 
 Point it at your server first (otherwise MLflow uses a local `mlflow.db` in the current folder):
@@ -196,7 +196,7 @@ mlflow ui                  # or open your server's address to browse the runs
 | `at.register()` | Creates a model version from the current run (or `at.register(best)`). |
 | `at.promote(model, version, alias)` | Points an alias such as `staging` or `production` at a version. |
 | `at.rollback(model)` | Moves `production` back to the previous version. |
-| `at.load(model, alias)` | Loads a model by alias, never by run id. |
+| `at.load_model(model, alias)` | Loads a model by alias, never by run id. |
 
 Good to know:
 - Runs end as `FINISHED`, or as `FAILED` with the traceback saved as `error.txt` when the script
@@ -438,8 +438,8 @@ net = Classifier(hidden=32)
 ...                                                       # train it, on any device
 at.log_model(net, flavor="bundle", init_args={"hidden": 32})   # the folder is stored with the run
 at.register()                                             # ... and versioned
-net = at.load("name", "production")                       # the real Classifier, with its weights
-net = at.load("name", "production", device="cuda")        # on a GPU, if you want
+net = at.load_model("name", "production")                       # the real Classifier, with its weights
+net = at.load_model("name", "production", device="cuda")        # on a GPU, if you want
 ```
 
 What is stored (see [`examples/07_pytorch_bundle.py`](../examples/07_pytorch_bundle.py) for a runnable, tested version):
@@ -492,7 +492,7 @@ at.log_model(net, flavor="bundle",
   setup is still to keep the class in its own file and import it; `code="architecture.py"` names the
   file explicitly.
 - **Fine-tuning works.** A loaded model remembers its code and arguments, so
-  `net = at.load(...)`, train some more, `at.log_model(net, flavor="bundle")` makes the next version with
+  `net = at.load_model(...)`, train some more, `at.log_model(net, flavor="bundle")` makes the next version with
   nothing to pass.
 - **Tampering is caught.** Loading checks every file against the hashes in `bundle.json`
   (`authtracker.load_bundle(folder, verify=False)` skips it).
@@ -518,8 +518,8 @@ at.log_model(net, flavor="bundle", init_args={"hidden": 16}, pickle=True)
 # 2. only model.pkl, the requirements and the environment
 at.log_model(net, flavor="pickle")
 
-net = at.load("detector", "production")                  # rebuilt: architecture + weights (1 and 2: see below)
-net = at.load("detector", "production", pickle=True)     # the exact object: class_names and threshold are back
+net = at.load_model("detector", "production")                  # rebuilt: architecture + weights (1 and 2: see below)
+net = at.load_model("detector", "production", pickle=True)     # the exact object: class_names and threshold are back
 ```
 
 | | Folder (default) | Folder + `pickle=True` | `flavor="pickle"` |
@@ -531,7 +531,7 @@ net = at.load("detector", "production", pickle=True)     # the exact object: cla
 | Storage | weights once | weights **twice** | weights once |
 | Loading runs code from the file | the architecture file | the architecture file, and the pickle if you ask | the pickle |
 
-- **Opt-in on both ends.** A pickle runs code when it is loaded, so `at.load(...)` refuses a `flavor="pickle"`
+- **Opt-in on both ends.** A pickle runs code when it is loaded, so `at.load_model(...)` refuses a `flavor="pickle"`
   model unless you pass `pickle=True`, and says why. The hashes in `bundle.json` are checked **before**
   anything is unpickled, so a swapped file is refused without running.
 - **Your own classes go inside it.** With `flavor="pickle"`, classes and functions from your own project are
@@ -547,7 +547,7 @@ net = at.load("detector", "production", pickle=True)     # the exact object: cla
 
 ```python
 at.log_model(net, flavor="bundle", init_args={"hidden": 16}, extras={"class_names": ["real", "fake"], "threshold": 0.3})
-net = at.load("detector", "production")                  # net.class_names, net.threshold are back
+net = at.load_model("detector", "production")                  # net.class_names, net.threshold are back
 ```
 
   They follow the model through fine-tuning: load, change `net.threshold`, save again, and the new value is kept.
@@ -721,7 +721,7 @@ How MLflow saves it, and what that means for you:
   an example input is required: MLflow runs the model once on it to trace it.
 - **Training on a GPU is fine.** If the model is on `cuda` or `mps`, authtracker saves its CPU
   weights and puts the model back where it was, in place, so your training loop and optimizer carry on.
-- **Predicting.** `at.load("name", "production")` returns a model whose `predict()` takes and returns
+- **Predicting.** `at.load_model("name", "production")` returns a model whose `predict()` takes and returns
   NumPy arrays, so a classifier gives you the raw outputs (apply `argmax` yourself).
 - **Getting the PyTorch module back**, to fine-tune or inspect it:
   `mlflow.pytorch.load_model("models:/name@production")`. A traced model comes back as a trainable
@@ -752,7 +752,7 @@ at.promote("model1", version, "staging")
 at.promote("model1", version, "production")               # checked by AUTHTRACKER_PROMOTE_* rules
 at.rollback("model1")                                     # production goes back one version
 
-model = at.load("model1", "production")                   # load by alias
+model = at.load_model("model1", "production")                   # load by alias
 ```
 
 A version is an integer that MLflow assigns. **Promote** moves an alias, it does not create a
@@ -868,6 +868,23 @@ its own. A Mac has no NVIDIA GPU, so there you get CPU, memory, disk and network
   Other things to plan for: save checkpoints from rank 0 only (`model.module.state_dict()`), put them where the
   other nodes can read them if you resume, and note that console output and system metrics come from rank 0's
   machine only. This pattern is general practice and has not been tried with authtracker on a real multi-GPU job.
+
+## Loading models and files
+
+| You saved with | You load with |
+|---|---|
+| `at.log_model` (a model) | `at.load_model("churn")`: the production version; also a label, a number or the model's address |
+| `at.save` (files) | `at.load_file("epoch2.pth")`, or `at.load_file("runs:/<run_id>/epoch2.pth")` from anywhere |
+
+**An earlier epoch's weights**, without downloading the production weights first:
+
+```python
+model = at.load_model("churn", weights=False)                  # the network, with random weights
+model.load_state_dict(torch.load(at.load_file("runs:/<run_id>/epoch2.pth")))
+model.eval()
+```
+
+`weights=False` works with PyTorch bundles. `at.load`, `at.restore` and `at.download` are the earlier names and still work.
 
 ## Checkpoints on long runs
 

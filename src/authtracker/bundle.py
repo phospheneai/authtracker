@@ -72,6 +72,7 @@ FORMAT_VERSION = 1
 _RESERVED = {MANIFEST, WEIGHTS, INFERENCE, REQUIREMENTS, ENVIRONMENT, PICKLE}
 TOKEN = "$BUNDLE"                  # in init_args: "the folder this bundle is in", filled in at load
 ASSETS = "assets"
+WEIGHT_FILES = (WEIGHTS, PICKLE)     # what at.load_model(..., weights=False) leaves on the server
 _CARRY = "_authtracker_bundle"       # set on a loaded model: its code and arguments, so it can be saved again
 _CARRY_LIMIT = 5 * 1024 * 1024       # carry the code only if it is small
 
@@ -838,18 +839,22 @@ def _load_pickle(root: Path, manifest: Mapping[str, Any], device: str, eval: boo
 
 
 def load_dir(root: PathLike, *, device: str = "cpu", eval: bool = True, verify: bool = True,
-             pickle: bool = False):
+             pickle: bool = False, weights: bool = True):
     """Rebuild the model from a bundle folder: the class from its source, then the weights.
 
     pickle=True loads model.pkl instead, which gives back the exact object (attributes and all).
     That runs code from the file, so it is opt-in; a folder saved with flavor='pickle' needs it.
+    weights=False builds the network only (its weights are random): the weight files need not be there.
     """
     torch = _torch()
     root = Path(root)
     manifest = read_manifest(root)
+    if not weights and (pickle or manifest.get("kind") == "pickle"):
+        raise ValidationError("weights=False cannot be used with a pickle: the structure and weights are one file")
     if verify:                                          # before anything is imported or unpickled
+        absent = () if weights else WEIGHT_FILES
         bad = [name for name, digest in manifest.get("files", {}).items()
-               if not (root / name).is_file() or _sha256(root / name) != digest]
+               if name not in absent and (not (root / name).is_file() or _sha256(root / name) != digest)]
         if bad:
             raise ValidationError(f"The bundle was changed or is incomplete (hash mismatch): {bad[:5]}")
     if manifest.get("kind") == "pickle" and not pickle:
@@ -866,8 +871,9 @@ def load_dir(root: PathLike, *, device: str = "cpu", eval: bool = True, verify: 
         raise ValidationError(
             f"Could not build {manifest['class']}(**{args}): {type(e).__name__}: {e}. "
             "If the constructor reads files (a config, a vocabulary), ship them with assets=[...]") from e
-    state = torch.load(root / manifest["weights"], map_location=device, weights_only=True)
-    net.load_state_dict(state)
+    if weights:
+        state = torch.load(root / manifest["weights"], map_location=device, weights_only=True)
+        net.load_state_dict(state)
     for name, value in manifest.get("extras", {}).items():          # attributes that are not weights
         setattr(net, name, value)
     net.to(device)

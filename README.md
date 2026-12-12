@@ -48,7 +48,7 @@ for C in (0.1, 1.0, 10.0):
 best = at.best_run("model1", "demo", metric="accuracy")
 version = at.register(best)
 at.promote("model1", version, "production")
-print(at.load("model1", "production").predict([[3]]))
+print(at.load_model("model1", "production").predict([[3]]))
 ```
 
 Browse the runs with `mlflow ui`.
@@ -100,7 +100,7 @@ best = at.best_run("churn", "baseline", metric="f1")           # mode="min" for 
 version = at.register(best)                                    # new model version
 at.promote("churn", version, "production")                     # alias; gated by your rules
 at.rollback("churn")                                           # production -> previous version
-model = at.load("churn", "production")                         # by alias, never by run id
+model = at.load_model("churn", "production")                         # by alias, never by run id
 ```
 
 **Share across runs** (write to the experiment instead of one run)
@@ -108,6 +108,17 @@ model = at.load("churn", "production")                         # by alias, never
 at.save("labels.json", experiment=True)         # a file shared by every run
 at.log({"best_lr": 0.01}, experiment=True)      # a result about the whole experiment
 at.set_tags({"owner": "vision"}, experiment=True)
+```
+
+**Load what you saved**
+```python
+model = at.load_model("churn")                     # the production model; also "staging", or a version number
+path = at.load_file("epoch2.pth")                  # a file from your run; or "runs:/<run_id>/epoch2.pth"
+```
+Need only the network, with your own weights? The big weights file is not downloaded:
+```python
+model = at.load_model("churn", weights=False)
+model.load_state_dict(torch.load(at.load_file("runs:/<run_id>/epoch2.pth")))
 ```
 
 **Long training runs** (big checkpoints)
@@ -126,7 +137,7 @@ at.log_model("model.pth", background=True)
 ```
 Get a file back on any machine:
 ```python
-path = at.download("runs:/<run_id>/latest.pth")     # or "models:/churn@production"
+path = at.load_file("runs:/<run_id>/latest.pth")
 ```
 If the job is killed mid-upload, nothing is lost: resume on the same machine, or run `authtracker sync`.
 

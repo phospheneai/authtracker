@@ -77,7 +77,7 @@ section("4. It works on the new store like it was always there")
 best = at.best_run("churn", "baseline", metric="f1")
 assert best["tags"]["authtracker.imported_run_id"], "an imported run remembers its old id"
 ok(f"best run is {best['name']} (f1={best['metrics']['f1']:.4f}), imported from run {best['tags']['authtracker.imported_run_id'][:8]}")
-production = at.load("churn", "production")
+production = at.load_model("churn", "production")
 assert abs(f1_score(y_test, production.predict(X_test)) - scores["2"]) < 1e-9
 ok("the 'production' model loaded from the new store scores exactly what version 2 scored on the old store")
 

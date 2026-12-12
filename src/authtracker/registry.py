@@ -4,6 +4,7 @@ from __future__ import annotations
 import os
 import shutil
 import tempfile
+from pathlib import Path
 from typing import Any, Dict, Optional, Union
 
 from . import bundle, uploads
@@ -104,16 +105,37 @@ def rollback(name: str, alias: str = "production", *, settings=None, backend=Non
     return previous
 
 
-def load(name: str, alias: str = "production", *, device: str = "cpu", pickle: bool = False,
-         settings=None, backend=None) -> Any:
-    """Load a model by registry alias (never by run id).
+def load_model(name: Union[str, "os.PathLike[str]"], alias: Union[str, int] = "production", *, weights: bool = True,
+               device: str = "cpu", pickle: bool = False, settings=None, backend=None) -> Any:
+    """Load a model, ready to use.
+
+        load_model("churn")                 the version labelled "production"
+        load_model("churn", "staging")      another label
+        load_model("churn", 3)              a version number
+        load_model(uri)                     what log_model returned, registered or not
 
     A PyTorch bundle comes back as the real torch.nn.Module (on `device`, in eval mode). A model that was stored as
-    files (`at.log_model("weights.pth")`) comes back as the path of a new folder holding them: it is yours to use and
+    files (`log_model("weights.pth")`) comes back as the path of a new folder holding them: it is yours to use and
     delete. Any other model comes back as an MLflow model with predict().
+
+    weights=False (bundles only) downloads everything except the weights and returns the network with RANDOM
+    weights, ready for your own `load_state_dict`.
     """
     uploads.wait()
     _, b = _ctx(settings, backend)
+    name = os.fspath(name)
+    if name.startswith("models:/") and not name.startswith("models:/m-"):
+        rest = name[len("models:/"):]
+        name, _, label = rest.partition("@") if "@" in rest else rest.partition("/")
+        alias = label if "@" in rest else int(label)
+
+    is_address = name.startswith("models:/") or (os.sep in name and os.path.exists(name))
+    if is_address or isinstance(alias, int):
+        address = name if is_address else f"models:/{name}/{alias}"
+        return _load_at(b, address, weights=weights, device=device, pickle=pickle)
+    if not weights:
+        return _load_at(b, f"models:/{name}@{alias}", weights=False, device=device, pickle=pickle)
+
     folder = b.download_bundle(name, alias)
     if folder is not None:
         try:
@@ -124,6 +146,51 @@ def load(name: str, alias: str = "production", *, device: str = "cpu", pickle: b
     if files is not None:
         return files
     return b.load(name, alias)
+
+
+def _load_at(b: Backend, address: str, *, weights: bool, device: str, pickle: bool) -> Any:
+    """Load the model at an address (or a local model folder), working out what it is from its files."""
+    local = os.path.exists(address)
+    if not weights:
+        with tempfile.TemporaryDirectory(prefix="authtracker-skeleton-") as root:
+            _fetch_without_weights(b, address, Path(root))
+            return bundle.load_dir(root, device=device, pickle=pickle, weights=False)
+    path = address if local else b.download(address, tempfile.mkdtemp(prefix="authtracker-load-"))
+    if os.path.isfile(os.path.join(path, bundle.MANIFEST)):
+        return bundle.load_dir(path, device=device, pickle=pickle)
+    if os.path.isfile(path) or os.path.isfile(os.path.join(path, "MLmodel")):
+        return b.load_folder(path)
+    return path
+
+
+def _fetch_without_weights(b: Backend, address: str, root: Path) -> None:
+    """Copy a bundle into `root`, file by file as its manifest lists them, leaving the weights behind."""
+    def fetch(name: str) -> None:
+        target = (root / name).resolve()
+        if root.resolve() not in target.parents:
+            raise ValidationError(f"The bundle lists a file outside itself: {name!r}")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if os.path.isdir(address):
+            shutil.copy(Path(address) / name, target)
+            return
+        with tempfile.TemporaryDirectory() as staging:
+            shutil.move(b.download(f"{address}/{name}", staging), target)
+
+    try:
+        fetch(bundle.MANIFEST)
+    except Exception as e:
+        raise ValidationError(
+            f"weights=False needs a PyTorch bundle, and no {bundle.MANIFEST} could be read at {address} "
+            f"({type(e).__name__}: {e})") from e
+    for name in bundle.read_manifest(root).get("files", {}):
+        if name not in bundle.WEIGHT_FILES:
+            fetch(name)
+
+
+def load(name: str, alias: str = "production", *, weights: bool = True, device: str = "cpu", pickle: bool = False,
+         settings=None, backend=None) -> Any:
+    """The earlier name of `load_model`; it does the same."""
+    return load_model(name, alias, weights=weights, device=device, pickle=pickle, settings=settings, backend=backend)
 
 
 def download(uri: str, folder: Union[None, str, "os.PathLike[str]"] = None, *, settings=None, backend=None) -> str:

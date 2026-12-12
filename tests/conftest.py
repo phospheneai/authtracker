@@ -21,3 +21,11 @@ def _skip_mlflow_requirements_inference():
                   lambda model_uri, flavor, fallback=None, **kwargs: list(fallback or []))
     yield
     patch.undo()
+
+
+def pytest_collection_modifyitems(items):
+    """Tests that start separate processes take seconds each with MLflow (every process imports it). Releases run
+    their `local` variant and skip the MLflow one (`-m "not slow"`); plain `pytest` runs both."""
+    for item in items:
+        if item.get_closest_marker("spawns_process") and "[mlflow" in item.name:
+            item.add_marker(pytest.mark.slow)
