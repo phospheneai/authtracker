@@ -110,12 +110,33 @@ at.log({"best_lr": 0.01}, experiment=True)      # a result about the whole exper
 at.set_tags({"owner": "vision"}, experiment=True)
 ```
 
+**Long training runs** (big checkpoints)
+
+Save without waiting. The file is copied, then uploaded while you keep training:
+```python
+at.save("latest.pth", background=True)
+```
+Keep only the newest three (older `epoch<n>.pth` files are deleted from the server):
+```python
+at.save("epoch7.pth", keep_last=3)
+```
+Upload a model the same way (a file, a folder or a PyTorch bundle):
+```python
+at.log_model("model.pth", background=True)
+```
+Get a file back on any machine:
+```python
+path = at.download("runs:/<run_id>/latest.pth")     # or "models:/churn@production"
+```
+If the job is killed mid-upload, nothing is lost: resume on the same machine, or run `authtracker sync`.
+
 **Pick up after a crash**
 ```python
 at.init("churn", "baseline", resume=True)       # continue the earlier experiment
 at.start("lr0.01")                              # ...and its earlier run of this name; steps carry on
 path = at.restore("ckpt.pt")                    # that run's last saved checkpoint, or None
 ```
+You can change the config when you resume. The first values are kept, and the new ones are noted on the run.
 
 **Point at a server, or move to another one**
 ```python
@@ -125,6 +146,7 @@ at.set_tracking_uri("https://mlflow.example.com")     # like mlflow.set_tracking
 authtracker export churn --out churn-export                              # runs, metrics, files, versions, aliases
 authtracker import churn-export --tracking-uri https://new.example.com   # --all for every model
 authtracker doctor                                                       # is the backend reachable?
+authtracker sync                                                         # send anything still waiting to upload
 ```
 
 **Get paged and keep a team honest** (environment variables)

@@ -48,6 +48,7 @@ def _wb_tags(tags: Dict[str, str]) -> List[str]:
 
 
 class WandbBackend(Backend):
+    accepts_late_uploads = False
     buffers_offline = True   # W&B has its own offline mode, so no extra authtracker queue
     captures_console = True  # W&B records print/logging output itself (the run's Logs tab)
 

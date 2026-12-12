@@ -3,9 +3,10 @@ from __future__ import annotations
 
 import os
 import shutil
+import tempfile
 from typing import Any, Dict, Optional, Union
 
-from . import bundle
+from . import bundle, uploads
 from .backends import Backend, get_backend
 from .backends.base import TAG_LEVEL, TAG_MODEL_URI
 from .errors import PromotionError, ValidationError
@@ -42,6 +43,7 @@ def best_run(model: str, experiment: str, metric: str, mode: str = "max",
 def register(run: Optional[RunRef] = None, name: Optional[str] = None, *,
              settings=None, backend=None) -> str:
     """Create a new model version from the model logged in `run` (default: the current run)."""
+    uploads.wait()
     _, b = _ctx(settings, backend)
     if run is None:
         from .simple import current_run
@@ -110,6 +112,7 @@ def load(name: str, alias: str = "production", *, device: str = "cpu", pickle: b
     files (`at.log_model("weights.pth")`) comes back as the path of a new folder holding them: it is yours to use and
     delete. Any other model comes back as an MLflow model with predict().
     """
+    uploads.wait()
     _, b = _ctx(settings, backend)
     folder = b.download_bundle(name, alias)
     if folder is not None:
@@ -121,6 +124,23 @@ def load(name: str, alias: str = "production", *, device: str = "cpu", pickle: b
     if files is not None:
         return files
     return b.load(name, alias)
+
+
+def download(uri: str, folder: Union[None, str, "os.PathLike[str]"] = None, *, settings=None, backend=None) -> str:
+    """Download by address and return the local path. No run needs to be open, so it works on another machine.
+
+        download("runs:/<run_id>/latest_checkpoint.pth")    a file saved on a run
+        download("models:/<name>@production")               the files of a model version (also models:/<name>/3)
+
+    `folder` is where to put it (default: a new temporary folder).
+    """
+    if not uri.startswith(("runs:/", "models:/")):
+        raise ValidationError(f"{uri!r} is not an address. Use runs:/<run_id>/<file> or models:/<name>@<alias>.")
+    uploads.wait()
+    _, b = _ctx(settings, backend)
+    folder = os.fspath(folder) if folder is not None else tempfile.mkdtemp(prefix="authtracker-download-")
+    os.makedirs(folder, exist_ok=True)
+    return b.download(uri, folder)
 
 
 def export_model(name: str, dest: Union[str, "os.PathLike[str]"], *, settings=None, backend=None) -> Dict[str, Any]:

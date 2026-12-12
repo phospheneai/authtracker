@@ -2,8 +2,8 @@
 
     python examples/04_resume_with_checkpoints.py
 
-Shows: init(resume=True), steps that carry on, at.save of a checkpoint and at.restore of it, and parameters
-that may be repeated but not changed. The "interruption" is simulated by closing the run half way, which is
+Shows: init(resume=True), steps that carry on, at.save of a checkpoint and at.restore of it, and what happens
+to a setting that changed. The "interruption" is simulated by closing the run half way, which is
 what a killed job leaves behind.
 """
 import json
@@ -66,10 +66,10 @@ files = sorted(a.path for a in mlflow.list_artifacts(children[0].info.run_id))
 assert "output.log" in files and "output.resume1.log" in files
 ok(f"the earlier part's log is kept next to the new one: {[f for f in files if f.startswith('output')]}")
 
-section("3. A parameter may be repeated, but not changed")
-try:
-    at.init(MODEL, EXPERIMENT, dataset_version="synthetic-v1", resume=True, config={"lr": 0.01})
-    raise SystemExit("changing lr on resume should be refused")
-except at.ValidationError as error:
-    ok(f"refused: {error}")
+section("3. A changed setting is recorded next to the original, not written over it")
+at.init(MODEL, EXPERIMENT, dataset_version="synthetic-v1", resume=True, config={"lr": 0.01})
 at.finish()
+_, parents, _ = runs()
+assert parents[0].data.params["lr"] == "0.1"
+assert parents[0].data.tags["resume2.lr"] == "0.01"
+ok("lr stays 0.1; the value used this time is in the tag resume2.lr")

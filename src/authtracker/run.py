@@ -17,7 +17,7 @@ from contextlib import contextmanager
 from typing import Any, Dict, Iterable, Iterator, Mapping, Optional, Sequence, Union
 
 from . import alerts as _alerts
-from . import bundle, capture, utils
+from . import bundle, capture, uploads, utils
 from .backends import Backend, get_backend
 from .backends.base import TAG_LEVEL
 from .errors import BackendError, UnsupportedError, ValidationError
@@ -29,13 +29,6 @@ def _changed_params(existing: Mapping[str, Any], params: Mapping[str, Any]) -> D
     return {k: (existing[k], str(v)) for k, v in params.items() if k in existing and existing[k] != str(v)}
 
 
-def _params_conflict(changed: Mapping[str, tuple]) -> ValidationError:
-    details = ", ".join(f"{k} was {old} and is now {new}" for k, (old, new) in changed.items())
-    return ValidationError(
-        f"A resumed run cannot change parameters it already has: {details}. Keep the old value, or "
-        "start a new run instead of resuming (resume=False).")
-
-
 class Run:
     def __init__(self, backend: Backend, run_id: str, tags: Dict[str, str], settings: Settings,
                  resume_n: int = 0):
@@ -44,6 +37,15 @@ class Run:
         self.tags = tags
         self._settings = settings
         self.resume_n = resume_n          # 0 for a new run; 1, 2, ... for the first, second ... resume
+
+    @property
+    def settings(self) -> Settings:
+        return self._settings
+
+    @property
+    def accepts_late_uploads(self) -> bool:
+        """False if files can no longer be added once the run has ended."""
+        return getattr(self._backend, "accepts_late_uploads", True)
 
     def _named(self, name: str) -> str:
         """A file name for this part of the run. Resumed runs add `.resume1`, `.resume2` ... so the files of
@@ -61,14 +63,22 @@ class Run:
 
     def log_params(self, params: Mapping[str, Any]) -> None:
         params = dict(params)
-        if self.resume_n:                  # a resumed run keeps the parameters it already has
+        if self.resume_n:                  # parameters cannot be overwritten, so a resumed run records changes apart
             existing = self._backend.get_run(self.id)["params"]
-            changed = _changed_params(existing, params)
-            if changed:
-                raise _params_conflict(changed)
+            self._record_changed_params(_changed_params(existing, params))
             params = {k: v for k, v in params.items() if k not in existing}
         if params:
             self._backend.log_params(self.id, params)
+
+    def _record_changed_params(self, changed: Mapping[str, tuple]) -> None:
+        """The run keeps its original values; the new ones are tags such as `resume1.lr`."""
+        if not changed:
+            return
+        self.set_tags({f"resume{self.resume_n}.{key}": new for key, (_, new) in changed.items()})
+        details = ", ".join(f"{key}: {old} -> {new}" for key, (old, new) in changed.items())
+        logging.getLogger("authtracker").warning(
+            "Resumed run has different settings (%s). The original parameters are kept and the new values are "
+            "recorded as tags resume%d.<name>.", details, self.resume_n)
 
     def log_param(self, key: str, value: Any) -> None:
         self.log_params({key: value})
@@ -94,6 +104,13 @@ class Run:
 
     def log_artifact(self, path: str) -> None:
         self._backend.log_artifact(self.id, path)
+        self._note_saved(os.path.basename(path))
+
+    def _note_saved(self, name: str) -> None:
+        """On a resumed run, record which part saved `name`, so an older copy left on disk by a killed process is
+        not uploaded over it later."""
+        if self.resume_n:
+            self.set_tags({uploads.saved_tag(name): self.resume_n})
 
     def log_text(self, text: str, name: str) -> None:
         """Save `text` as an artifact called `name` (e.g. a training log: 'train.log')."""
@@ -108,6 +125,12 @@ class Run:
 
         Files keep their names (no sub-folders), so names inside a bundle must be unique.
         """
+        for path in self.bundle_files(source):
+            self.log_artifact(path)
+
+    @staticmethod
+    def bundle_files(source: Union[str, Sequence[str]]) -> list:
+        """The files `log_artifacts(source)` would upload."""
         if isinstance(source, str):
             if not os.path.isdir(source):
                 raise ValidationError(f"{source!r} is not a directory")
@@ -119,8 +142,15 @@ class Run:
         dupes = sorted({n for n in names if names.count(n) > 1})
         if dupes:
             raise ValidationError(f"Duplicate file names in bundle: {dupes}")
-        for p in paths:
-            self.log_artifact(p)
+        return paths
+
+    def list_files(self) -> list:
+        """Names of the files saved on this run."""
+        return self._backend.list_artifacts(self.id)
+
+    def delete_file(self, name: str) -> None:
+        """Permanently delete a file saved on this run."""
+        self._backend.delete_artifact(self.id, name)
 
     def restore(self, name: str, folder: Optional[str] = None) -> Optional[str]:
         """Download the file `name` saved on this run (for example a checkpoint) and return its path, or None
@@ -136,23 +166,50 @@ class Run:
         inference script, requirements): see authtracker.bundle.
         """
         if flavor in (bundle.FLAVOR, bundle.PICKLE_FLAVOR):
-            builder = bundle.build if flavor == bundle.FLAVOR else bundle.build_pickle
-            container = {k[len("container_"):]: v for k, v in self.tags.items() if k.startswith("container_")}
             with tempfile.TemporaryDirectory(prefix="authtracker-bundle-") as folder:
-                builder(model, folder, context={"container": container or None}, **kwargs)
+                self.build_bundle(model, folder, flavor, **kwargs)
                 return self._backend.log_model_dir(self.id, folder)
         return self._backend.log_model(self.id, model, flavor, **kwargs)
 
-    def log_model_files(self, path: "Union[str, os.PathLike[str]]") -> str:
-        """Store a file or a folder as this run's model, with no loader: it can be registered, promoted and
-        downloaded, and `load` gives back the folder. Use `log_model` for a model object you want rebuilt."""
-        path = os.fspath(path)
+    def build_bundle(self, model: Any, folder: str, flavor: str, **kwargs: Any) -> None:
+        """Write the PyTorch bundle (or pickle) of `model` into `folder`, without uploading it."""
+        builder = bundle.build if flavor == bundle.FLAVOR else bundle.build_pickle
+        container = {k[len("container_"):]: v for k, v in self.tags.items() if k.startswith("container_")}
+        builder(model, folder, context={"container": container or None}, **kwargs)
+
+    def upload_model(self, folder: str, *, files: bool) -> Optional[str]:
+        """Upload a prepared model folder, queuing it if the server is down (then the result is None).
+        `files` is True for a plain files model, False for a bundle."""
+        uri = self._store_model_folder(folder, files)
+        self._note_saved("model")
+        return uri
+
+    def _store_model_folder(self, folder: str, files: bool) -> Optional[str]:
+        operation = "log_model_files" if files else "log_model_dir"
+        queued = getattr(self._backend, "upload_model", None)
+        try:
+            if queued is not None:
+                return queued(operation, self.id, folder)
+            return getattr(self._backend, operation)(self.id, folder)
+        except UnsupportedError:
+            if not files:
+                raise
+            return self._backend.log_model(self.id, folder, None)
+
+    @staticmethod
+    def check_model_path(path: str) -> None:
         if not os.path.exists(path):
             raise ValidationError(f"{path!r} does not exist. Pass an existing file or folder, or a model object.")
         if os.path.isdir(path) and not any(files for _, _, files in os.walk(path)):
             raise ValidationError(
                 f"{path!r} has no files in it, so there is nothing to save as a model. "
                 "Write the files first, then call log_model.")
+
+    def log_model_files(self, path: "Union[str, os.PathLike[str]]") -> str:
+        """Store a file or a folder as this run's model, with no loader: it can be registered, promoted and
+        downloaded, and `load` gives back the folder. Use `log_model` for a model object you want rebuilt."""
+        path = os.fspath(path)
+        self.check_model_path(path)
         with tempfile.TemporaryDirectory(prefix="authtracker-files-") as staging:
             folder = path
             if os.path.isfile(path):                       # a single file is wrapped in a folder of its own
@@ -270,6 +327,29 @@ def _tag_resume(run: Run, old: Mapping[str, str], new: Mapping[str, str], n: int
     run.set_tags(updates)
 
 
+def recover_uploads(backend: Backend, settings: Settings, resumed: Optional[Run] = None) -> uploads.Recovery:
+    """Finish background uploads that a killed process left on this machine: those of the run being `resumed`,
+    or all of them (`authtracker sync`). Never raises."""
+    resolve = getattr(backend, "_res", lambda run_id: run_id)     # ids handed out while offline
+
+    def run_for(spec: uploads.Spec) -> Optional[Run]:
+        run_id = resolve(spec.run_id)
+        if resumed is not None:
+            return resumed if run_id == resumed.id else None
+        return Run(backend, run_id, {}, settings)
+
+    def saved_part(spec: uploads.Spec) -> int:
+        tags = backend.get_run(resolve(spec.run_id))["tags"]
+        return max(int(tags.get(uploads.saved_tag(name), 0)) for name in spec.names)
+
+    try:
+        return uploads.recover(settings.queue_dir, run_for, saved_part)
+    except Exception as e:
+        logging.getLogger("authtracker").warning("Could not look for unfinished uploads (%s: %s)",
+                                                 type(e).__name__, e)
+        return uploads.Recovery()
+
+
 @contextmanager
 def _managed(backend: Backend, settings: Settings, experiment_name: str, run_name: str,
              tags: Dict[str, str], parent: Optional[Run], level: str,
@@ -279,14 +359,12 @@ def _managed(backend: Backend, settings: Settings, experiment_name: str, run_nam
     earlier = _find_earlier(backend, run_name, full_tags, parent) if resume else None
     if earlier:
         old = dict(backend.get_run(earlier)["tags"])
-        changed = _changed_params(backend.get_run(earlier)["params"], params or {})
-        if changed:                                    # refuse BEFORE touching the old run: it stays as it was
-            raise _params_conflict(changed)
         backend.resume_run(earlier, parent.id if parent else None)
         run_id = earlier
         n = int(old.get("resume_count") or 0) + 1
         run = Run(backend, run_id, {**old, **full_tags}, settings, resume_n=n)
         _tag_resume(run, old, full_tags, n)
+        recover_uploads(backend, settings, run)     # before anything restores a checkpoint that is still local
     else:
         run_id = backend.start_run(tags["model"], run_name, full_tags,
                                    parent.id if parent else None)

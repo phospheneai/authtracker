@@ -895,3 +895,28 @@ def test_a_bundle_can_go_to_the_experiment_while_a_trial_is_open(make_net, s):
     version = at.register(experiment, settings=s)
     at.promote("tiny", version, "production", settings=s)
     assert torch.allclose(at.load("tiny", "production", settings=s)(X), net.eval()(X), atol=1e-6)
+
+
+@pytest.mark.parametrize("pickle", [False, True])
+def test_a_package_folder_is_bundled_without_cache_files(tmp_path, monkeypatch, pickle):
+    package = tmp_path / "cachepkg"
+    (package / "layers").mkdir(parents=True)
+    (package / "__init__.py").write_text("")
+    (package / "layers" / "__init__.py").write_text("")
+    (package / "layers" / "net.py").write_text(ARCH)
+    (package / "__pycache__").mkdir()
+    (package / "__pycache__" / "stale.cpython-39.pyc").write_bytes(b"old")
+    (package / "loose.pyc").write_bytes(b"old")
+    monkeypatch.syspath_prepend(str(tmp_path))
+    from cachepkg.layers.net import Net
+
+    out = tmp_path / "bundle"
+    bundle.build(Net(hidden=8), out, code=package, init_args={"hidden": 8}, pickle=pickle)
+
+    stored = [p.relative_to(out).as_posix() for p in out.rglob("*")]
+    assert "cachepkg/layers/net.py" in stored
+    assert [n for n in stored if "__pycache__" in n or n.endswith(".pyc")] == []
+    bundle.load_dir(out)                                            # loading adds none either
+    assert not list(out.rglob("*.pyc"))
+    for name in [n for n in sys.modules if n.split(".")[0] == "cachepkg"]:
+        del sys.modules[name]

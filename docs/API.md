@@ -9,7 +9,7 @@ import authtracker as at
 
 Public names: `init`, `start`, `log`, `save`, `log_model`, `restore`, `watch`, `finish`, `set_tags`, `current_run`, `alert`,
 `best_run`, `register`, `promote`, `rollback`, `load`, `export_model`, `import_model`, `export_all`, `import_all`, `load_bundle`, `run`, `Run`, `Settings`,
-`configure`, `get_settings`, `set_tracking_uri`, `get_tracking_uri`, and the errors `AuthTrackerError`, `ValidationError`, `PromotionError`,
+`download`, `configure`, `get_settings`, `set_tracking_uri`, `get_tracking_uri`, and the errors `AuthTrackerError`, `ValidationError`, `PromotionError`,
 `BackendError`, `UnsupportedError`, `ConfigError`.
 
 - [Tracking](#tracking): `init`, `start`, `log`, `save`, `log_model`, `restore`, `watch`, `set_tags`, `finish`, `current_run`
@@ -57,6 +57,11 @@ at.init(model=None, experiment=None, *, config=None, dataset=None, dataset_versi
 Arguments to `init` override the `authtracker:` block of a YAML. A misspelled key in that block is an error.
 Returns the experiment `Run`. Raises `ValidationError` when `model` or `experiment` is missing or a rule is broken.
 
+**Resuming with different settings.** You can pass `config` again with `resume=True`, even if a value changed (a
+checkpoint path, say). A parameter cannot be overwritten, so the run keeps its first value, the new one is saved as
+the tag `resume1.<name>` (`resume2.<name>` the next time), and a warning lists what changed. New parameters are added.
+The same applies to `start(name, config=...)`.
+
 ### `at.start(name=None, config=None)`
 
 Starts a run (one trial) inside the experiment and closes the previous one. `name` defaults to `run-<n>`.
@@ -69,7 +74,7 @@ Logs a dict of numbers to the current run. `step` counts up by itself, per run, 
 resume it carries on from the last logged step. Names are checked against `AUTHTRACKER_METRIC_NAMES`. With `experiment=True` the metrics go to the experiment itself instead
 of the trial, for a result about the whole experiment: `at.log({"best_lr": 0.01}, experiment=True)`.
 
-### `at.save(obj, name=None, *, experiment=False)`
+### `at.save(obj, name=None, *, experiment=False, background=False, keep_last=None)`
 
 Saves **files** to the current run as artifacts. It never takes a model. What it does depends on `obj`:
 
@@ -93,7 +98,7 @@ at.save("confusion_matrix.png")                # on this trial only
 A weights file saved here is a plain file in the run's Artifacts tab. It is not a model and cannot be registered. To
 version a file as a model, use `at.log_model(path)`.
 
-### `at.log_model(model, *, experiment=False, **kwargs)`
+### `at.log_model(model, *, experiment=False, background=False, **kwargs)`
 
 Saves a **model** so it can be versioned: registered, given an alias, and loaded by alias. The model is stored in
 MLflow's model section (a logged model) and linked to the run, so the run shows what it produced. Returns the model's URI.
@@ -124,6 +129,16 @@ experiment_run = at.init("churn", "baseline", dataset_version="v1")
 at.log_model("best_weights.pth", experiment=True)        # on the experiment
 version = at.register(experiment_run)
 ```
+
+**`background=True`** copies the files now, uploads the copies on one worker thread in the order asked, and returns a
+`concurrent.futures.Future`. `finish`, `register`, `load`, `restore` and `download` wait for pending uploads. Failures
+are logged, not raised; an unreachable server sends the upload to the offline queue. Uploads interrupted by a killed
+process are finished by the next `init(..., resume=True)` of that run on the same machine, or by `authtracker sync`. For `log_model` it works with files,
+folders and `flavor="bundle"` or `"pickle"`, and the Future's result is the model URI (`None` if queued).
+
+**`keep_last=N`** (`save` only, one numbered file) deletes older files of the same series after uploading: the same name
+apart from its last number. Deletion is permanent. The file just saved is always kept. See the
+[guide](GUIDE.md#checkpoints-on-long-runs).
 
 ### `at.restore(name, folder=None)`
 
@@ -156,6 +171,12 @@ not be reached. Delivery problems never raise, so it is safe inside a training l
 if not math.isfinite(loss):
     at.alert("Loss is NaN", f"epoch {epoch}, step {step}", level="error")
 ```
+
+### `at.download(uri, folder=None)`
+
+Downloads by address and returns the local path, with no run open: `runs:/<run_id>/<file>`, `models:/<name>@<alias>` or
+`models:/<name>/<version>`. `folder` defaults to a new temporary folder. A model address gives a folder of its files.
+MLflow and the `local` backend; W&B raises `UnsupportedError`.
 
 ### `at.finish()`
 
@@ -355,7 +376,7 @@ All inherit from `AuthTrackerError`, except `ConfigError`, which is a plain `Val
 | Error | Raised when |
 |---|---|
 | `ConfigError` (a `ValueError`) | An `AUTHTRACKER_*` variable has an invalid value. |
-| `ValidationError` (a `ValueError`) | A run breaks a rule (model name, required tag, metric name), an argument is wrong, or a resumed run changes a parameter. |
+| `ValidationError` (a `ValueError`) | A run breaks a rule (model name, required tag, metric name) or an argument is wrong. |
 | `PromotionError` | A promotion fails a rule, or there is nothing to roll back to. |
 | `BackendError` | The backend is unknown, missing a dependency, or the server could not be reached for a call that cannot be queued. |
 | `UnsupportedError` (a `BackendError`) | The backend does not support the feature (the model registry on W&B, resuming on a backend that cannot look runs up). |
@@ -367,7 +388,7 @@ All inherit from `AuthTrackerError`, except `ConfigError`, which is a plain `Val
 ```
 authtracker config show     # the resolved settings, credentials masked
 authtracker doctor          # backend, tracking URI, reachability, queued operations
-authtracker sync            # upload operations queued while the server was down
+authtracker sync            # upload queued operations, and files a killed process had not finished uploading
 authtracker test-alert [MESSAGE]     # send one test message to AUTHTRACKER_ALERT_WEBHOOK
 authtracker export (MODEL | --all) --out FOLDER [--tracking-uri URI]      # see Moving a model
 authtracker import [--all] FOLDER [--name NAME] [--tracking-uri URI]
@@ -392,7 +413,7 @@ Subclass `authtracker.backends.Backend`, register it with `register_backend(name
 - **Three levels everywhere.** Model, experiment, run.
 - **Tags are strings.** Values you pass are converted with `str()`.
 - **Metric steps** count up from 0 per run unless you pass `step=`.
-- **Parameters are write-once.** Repeating the same value is fine; changing it raises `ValidationError`.
+- **Parameters are write-once.** The first value is kept. A resumed run records a changed value as a `resume<n>.<name>` tag.
 - **Environment variables set defaults; arguments win.**
 - **Runs close themselves** when the script ends. In a notebook, call `at.finish()`.
 - **Models are loaded by alias,** never by run id.

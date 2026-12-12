@@ -167,6 +167,16 @@ class MlflowBackend(Backend):
             return None
         return self.client.download_artifacts(run_id, name, folder)
 
+    def list_artifacts(self, run_id):
+        return [a.path for a in self.client.list_artifacts(run_id) if not a.is_dir]
+
+    def delete_artifact(self, run_id, name):
+        from mlflow.store.artifact.artifact_repository_registry import get_artifact_repository
+        get_artifact_repository(self.client.get_run(run_id).info.artifact_uri).delete_artifacts(name)
+
+    def download(self, uri, folder):
+        return mlflow.artifacts.download_artifacts(artifact_uri=uri, dst_path=folder)
+
     def find_run(self, experiment, name, tags, parent_id):
         exp = self.client.get_experiment_by_name(experiment)
         if exp is None:

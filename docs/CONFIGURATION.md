@@ -106,7 +106,7 @@ Check it with `authtracker test-alert` (it sends even if `custom` is not chosen)
 | `AUTHTRACKER_RETRIES` | `3` | Retries of a call after a temporary error. |
 | `AUTHTRACKER_RETRY_WAIT` | `1.0` | Seconds before the first retry. It doubles each time. |
 | `AUTHTRACKER_OFFLINE_QUEUE` | `true` | After the retries, queue writes on disk and upload them later. |
-| `AUTHTRACKER_QUEUE_DIR` | `~/.authtracker/queue` | Where the queue lives. `authtracker sync` uploads what is left. |
+| `AUTHTRACKER_QUEUE_DIR` | `~/.authtracker/queue` | Where the queue lives. `authtracker sync` uploads what is left. Background uploads keep their copies here until sent, so in a container put it on a volume that survives the process. |
 
 Saving a model, `register`, `promote`, `load` and `best_run` need the server's answer, so they raise
 `BackendError` instead of queuing.

@@ -37,6 +37,8 @@ class Backend(ABC):
     # True if the platform already records everything the program prints (W&B does). authtracker
     # then does not copy the console output into an `output.log` artifact itself.
     captures_console = False
+    # False if nothing can be added to a run after it ended: background uploads are then waited for first.
+    accepts_late_uploads = True
 
     def is_transient(self, exc: Exception) -> bool:
         """True if `exc` looks like a temporary outage (worth retrying / queuing)."""
@@ -102,6 +104,19 @@ class Backend(ABC):
     def download_artifact(self, run_id: str, name: str, folder: str) -> Optional[str]:
         """Copy the file `name` that was saved on the run into `folder` and return its path; None if the run has no such file."""
         raise self._unsupported("downloading files")
+
+    def list_artifacts(self, run_id: str) -> List[str]:
+        """Names of the files saved on the run (top level)."""
+        raise self._unsupported("listing files")
+
+    def delete_artifact(self, run_id: str, name: str) -> None:
+        """Permanently delete the file `name` from the run."""
+        raise self._unsupported("deleting files")
+
+    def download(self, uri: str, folder: str) -> str:
+        """Copy what `uri` points at (`runs:/<run_id>/<file>` or `models:/<name>@<alias>`) into `folder` and
+        return the local path."""
+        raise self._unsupported("downloading by address")
 
     # ------------------------------------------------------------------ optional: models
     def log_model(self, run_id: str, model: Any, flavor: Optional[str], **kwargs) -> str:

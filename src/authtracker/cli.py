@@ -65,6 +65,25 @@ def _test_alert(settings, message: str) -> int:
     return 1
 
 
+def _sync(settings) -> int:
+    """Upload what is waiting on this machine: queued operations, then files a killed process left behind."""
+    from .run import recover_uploads
+    backend = get_backend(settings)
+    remaining = 0
+    if hasattr(backend, "flush"):
+        before = backend.pending()
+        done = backend.flush(force=True, all_tokens=True)
+        remaining = backend.pending()
+        print(f"uploaded {done} of {before} queued operations; {remaining} remain")
+    else:
+        print("Offline queue is disabled (AUTHTRACKER_OFFLINE_QUEUE=false)")
+    files = recover_uploads(backend, settings)
+    if files.uploaded or files.failed or files.outdated:
+        print(f"unfinished file uploads: {files.uploaded} uploaded, {files.failed} failed, "
+              f"{files.outdated} outdated (kept in the queue's failed folder)")
+    return 1 if remaining or files.failed else 0
+
+
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(prog="authtracker")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -96,14 +115,7 @@ def main(argv=None) -> int:
         return 0
 
     if args.cmd == "sync":
-        b = get_backend(s)
-        if not hasattr(b, "flush"):
-            print("Offline queue is disabled (AUTHTRACKER_OFFLINE_QUEUE=false)")
-            return 0
-        before = b.pending()
-        done = b.flush(force=True, all_tokens=True)
-        print(f"uploaded {done} of {before} queued operations; {b.pending()} remain")
-        return 0 if b.pending() == 0 else 1
+        return _sync(s)
 
     print(f"backend      : {s.backend}")
     print(f"tracking_uri : {s.masked()['tracking_uri']}")

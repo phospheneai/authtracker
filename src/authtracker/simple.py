@@ -14,11 +14,14 @@ from __future__ import annotations
 import atexit
 import json
 import os
+import shutil
 import sys
-from typing import Any, Dict, Mapping, Optional, Union
+from concurrent.futures import Future
+from pathlib import Path
+from typing import Any, Callable, Dict, Mapping, Optional, Union
 
 from . import alerts as _alerts
-from . import bundle, configfile
+from . import bundle, configfile, retention, uploads
 from . import dataset as dataset_module
 from .errors import AuthTrackerError, ValidationError
 from .run import Run
@@ -85,6 +88,8 @@ def _continue_steps(s: _State, run: Run) -> None:
 
 def _close_child(s: _State, exc=(None, None, None)) -> None:
     if s.child_cm is not None:
+        if not s.child.accepts_late_uploads:
+            uploads.wait()
         cm, s.child_cm, s.child = s.child_cm, None, None
         cm.__exit__(*exc)
 
@@ -189,6 +194,7 @@ def restore(name: str, folder: Optional[str] = None) -> Optional[str]:
         path = at.restore("ckpt.pt")
         start = torch.load(path)["epoch"] + 1 if path else 0
     """
+    uploads.wait()
     return current_run().restore(name, folder)
 
 
@@ -217,7 +223,8 @@ def set_tags(tags: Mapping[str, Any], *, experiment: bool = False) -> None:
     _target(experiment).set_tags(tags)
 
 
-def log_model(model: Any, *, experiment: bool = False, **kwargs: Any) -> str:
+def log_model(model: Any, *, experiment: bool = False, background: bool = False,
+              **kwargs: Any) -> Union[str, "Future[Optional[str]]"]:
     """Save a model so it can be versioned: register it, give it an alias, load it by alias. Returns its URI.
     The model is stored in MLflow's model section and linked to the run, so the run shows what it produced.
 
@@ -228,21 +235,61 @@ def log_model(model: Any, *, experiment: bool = False, **kwargs: Any) -> str:
     It goes to the trial you are in. With experiment=True it goes to the experiment itself (register it with
     `at.register(experiment_run)`, the run `at.init` returned). A model object saved with a library flavor can only
     go to the experiment before the first `at.start`; a bundle, a pickle, a file or a folder can go at any time.
+
+    background=True snapshots the model now and uploads it in the background (files, folders, bundles and pickles
+    only). It returns a Future of the URI; `register`, `load` and `finish` wait for it.
     """
     r = _target(experiment)
+    is_bundle = kwargs.get("flavor") in (bundle.FLAVOR, bundle.PICKLE_FLAVOR)
     if isinstance(model, (str, os.PathLike)):
         if kwargs:
             raise ValidationError(f"{sorted(kwargs)} only apply to a model object, not to a file or folder")
+        if background:
+            return _log_files_model_later(r, os.fspath(model))
+        uploads.wait()
         return r.log_model_files(model)
-    if experiment and _state is not None and _state.child is not None \
-            and kwargs.get("flavor") not in (bundle.FLAVOR, bundle.PICKLE_FLAVOR):
+    if background:
+        if not is_bundle:
+            raise ValidationError(
+                "background=True works for files, folders and PyTorch bundles: use flavor='bundle' (or 'pickle'), "
+                "or torch.save the model and pass the file.")
+        flavor = kwargs.pop("flavor")
+        return _upload_later(r, uploads.BUNDLE, ["model"],
+                             lambda data: r.build_bundle(model, str(data), flavor, **kwargs))
+    if experiment and _state is not None and _state.child is not None and not is_bundle:
         raise ValidationError(
             "A model saved with a library flavor can only be logged on the innermost run, so it cannot go to the "
             "experiment while a trial is open. Use flavor='bundle', log it before at.start(), or log it on the trial.")
+    uploads.wait()
     return r.log_model(model, **kwargs)
 
 
-def save(obj: Any, name: Optional[str] = None, *, experiment: bool = False) -> None:
+def _log_files_model_later(run: Run, path: str) -> "Future[Optional[str]]":
+    run.check_model_path(path)
+
+    def snapshot(data: Path) -> None:
+        if os.path.isdir(path):
+            shutil.copytree(path, data, dirs_exist_ok=True)
+        else:
+            shutil.copy(path, data)
+
+    return _upload_later(run, uploads.FILES_MODEL, ["model"], snapshot)
+
+
+def _upload_later(run: Run, kind: str, names: list, snapshot: Callable[[Path], None],
+                  keep_last: Optional[int] = None) -> Future:
+    """Copy what is to be uploaded with `snapshot(folder)` now, and upload it in the background."""
+    job = uploads.Job(run.settings.queue_dir)
+    try:
+        snapshot(job.data)
+    except BaseException:
+        job.discard()
+        raise
+    return uploads.submit(job, run, uploads.Spec(run.id, run.resume_n, kind, names, keep_last))
+
+
+def save(obj: Any, name: Optional[str] = None, *, experiment: bool = False, background: bool = False,
+         keep_last: Optional[int] = None) -> Optional["Future[None]"]:
     """Save files to the current run (the trial you started with `start`) as artifacts. It does not take models.
 
     * a file path           -> artifact
@@ -254,29 +301,67 @@ def save(obj: Any, name: Optional[str] = None, *, experiment: bool = False) -> N
     register, promote and load it. A weights file saved here is just a file; to version it, use `log_model(path)`.
     experiment=True saves on the experiment itself instead of the trial, for things every run of the experiment uses
     (a vocabulary, a label map, a dataset report). Names must be unique among the files kept on one experiment.
+
+    background=True copies the files now and uploads the copies in the background, so training can go on (and
+    overwrite the originals). Uploads happen in order, `finish` waits for them, and it returns a Future.
+    keep_last=3 with a numbered file name ("epoch7.pth") then deletes older ones (epoch4.pth and before).
     """
-    r = _target(experiment)
-    is_path = lambda x: isinstance(x, (str, os.PathLike))  # noqa: E731
-    if is_path(obj) and os.path.exists(obj):
+    run = _target(experiment)
+    is_path = isinstance(obj, (str, os.PathLike)) and os.path.exists(obj)
+    if keep_last is not None:
+        if keep_last < 1 or not (is_path and os.path.isfile(obj)):
+            raise ValidationError("keep_last takes a number of 1 or more, and one numbered file such as 'epoch7.pth'")
+        retention.series(os.path.basename(os.fspath(obj)))           # refuse a name without a number before uploading
+
+    if is_path:
         path = os.fspath(obj)
-        r.log_artifacts(path) if os.path.isdir(path) else r.log_artifact(path)
-    elif isinstance(obj, (list, tuple)) and obj and all(is_path(x) and os.path.exists(x) for x in obj):
-        r.log_artifacts([os.fspath(x) for x in obj])
+        files = run.bundle_files(path) if os.path.isdir(path) else [path]
+    elif isinstance(obj, (list, tuple)) and obj and all(isinstance(x, (str, os.PathLike)) and os.path.exists(x)
+                                                        for x in obj):
+        files = run.bundle_files([os.fspath(x) for x in obj])
     elif isinstance(obj, str):
         if name is None:
             raise ValidationError(
                 f"{obj!r} is not an existing file or folder. To save text, pass a file name: "
                 "save(text, name='train.log')")
-        r.log_text(obj, name)
+        files = None
     else:
         raise ValidationError(
             f"at.save stores files, folders and text, not a {type(obj).__name__}. "
             "To save a model, use at.log_model(model).")
 
+    names = [os.path.basename(name)] if files is None else [os.path.basename(f) for f in files]
+    if background:
+        def snapshot(data: Path) -> None:
+            if files is None:
+                (data / names[0]).write_text(obj)
+            else:
+                for file in files:
+                    shutil.copy(file, data)
+
+        return _upload_later(run, uploads.FILES, names, snapshot, keep_last)
+
+    if uploads.is_pending(run.id, names):                              # never let an older copy land on top
+        uploads.wait()
+    if files is None:
+        run.log_text(obj, name)
+    else:
+        _upload(run, files, keep_last)
+    uploads.supersede(run.id, names)
+    return None
+
+
+def _upload(run: Run, files: list, keep_last: Optional[int]) -> None:
+    for file in files:
+        run.log_artifact(file)
+    if keep_last is not None:
+        retention.prune(run, os.path.basename(files[0]), keep_last)
+
 
 def finish() -> None:
-    """Close the open runs. Optional: this also happens when the script ends."""
+    """Wait for background uploads, then close the open runs. Optional: this also happens when the script ends."""
     global _state
+    uploads.wait()
     s, _state = _state, None
     if s is None:
         return

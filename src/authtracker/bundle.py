@@ -753,9 +753,11 @@ def _bundle_modules(root: Path):
     shadowed = {n: sys.modules.pop(n) for n in list(sys.modules) if n.split(".")[0] in tops}
     before = set(sys.modules)
     sys.path.insert(0, str(root))
+    write_bytecode, sys.dont_write_bytecode = sys.dont_write_bytecode, True   # no __pycache__ inside the bundle
     try:
         yield
     finally:
+        sys.dont_write_bytecode = write_bytecode
         sys.path.remove(str(root))
         for n in set(sys.modules) - before:
             if _under(root, sys.modules[n]):

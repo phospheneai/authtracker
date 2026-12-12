@@ -70,6 +70,15 @@ at.init("churn", "baseline", config="train.yaml")                               
 at.init("churn", "baseline", dataset={"name": "photos", "version": "v3", "path": "data/"})   # name, version, hash
 ```
 
+**Checkpoints on long runs**
+```python
+at.save("latest.pth", background=True)          # snapshot now, upload behind your training; finish() waits
+at.save("epoch7.pth", keep_last=3)              # keep the three newest epoch<n>.pth, delete older ones
+at.log_model("model.pth", background=True)      # files and PyTorch bundles can be logged in the background too
+path = at.download("runs:/<run_id>/latest.pth") # from any machine; also "models:/churn@production"
+```
+More in [Checkpoints on long runs](#checkpoints-on-long-runs).
+
 **Pick up after a crash**
 ```python
 at.init("churn", "baseline", resume=True)             # continue the earlier experiment
@@ -309,9 +318,9 @@ experiment run. Someone else's runs are never continued. If several earlier runs
 
 What a resume does, and does not do:
 - **Metric steps continue** from the last step logged, so the chart extends instead of overlapping.
-- **Parameters are kept.** Repeating a parameter with the same value, or adding new ones, is fine. Changing one is
-  refused (`lr was 0.1 and is now 0.01`), **before** the old run is touched, so it stays as it was. Use a new
-  run (`resume=False`) if the setting really changed.
+- **Parameters are kept, and changes are recorded.** A parameter cannot be overwritten, so if you resume with a
+  different value (a new checkpoint path, say) the original stays, the new value is saved as the tag
+  `resume1.<name>` (`resume2.<name>` the next time) and a warning says what changed.
 - **Earlier parts are not overwritten.** The resumed part saves `output.resume1.log`, `requirements.resume1.txt`,
   `code_changes.resume1.patch`, `script_train.resume1.py` (and `.resume2` the next time), next to the originals.
   Tags keep the original commit and image, and add `resume1_git_sha` and the like when the new part differs.
@@ -816,7 +825,7 @@ A bad value (`AUTHTRACKER_CAPTURE_ENV=maybe`) stops with a clear error, and an u
 ```bash
 authtracker config show     # the resolved settings (credentials masked)
 authtracker doctor          # checks the backend is reachable and shows queued operations
-authtracker sync            # uploads operations queued while the server was down
+authtracker sync            # uploads queued operations, and files a killed process had not finished uploading
 ```
 
 ## System metrics (CPU, memory, GPU)
@@ -859,6 +868,36 @@ its own. A Mac has no NVIDIA GPU, so there you get CPU, memory, disk and network
   Other things to plan for: save checkpoints from rank 0 only (`model.module.state_dict()`), put them where the
   other nodes can read them if you resume, and note that console output and system metrics come from rank 0's
   machine only. This pattern is general practice and has not been tried with authtracker on a real multi-GPU job.
+
+## Checkpoints on long runs
+
+**Upload in the background.** `at.save(path, background=True)` copies the file at once, returns, and uploads the copy
+behind your training, so it is safe to overwrite the original in the next epoch.
+
+- Uploads happen one at a time, in the order you asked. `at.finish()`, the end of the script, `register`, `load`,
+  `restore` and `download` wait for them.
+- It returns a `Future`: `future.result()` waits for that one upload, `future.exception()` says why it failed.
+- A failure is logged and never stops training. If the server is unreachable the upload joins the offline queue
+  (`authtracker sync`). For any other error the copy is kept, and the warning says where.
+- **A killed process does not lose the upload** (`kill -9`, out of memory). The copy and a note of what it is stay on
+  disk. Relaunching with `resume=True` uploads it before your code reaches `at.restore`; otherwise run
+  `authtracker sync`. This needs the same machine and the same queue folder, so in a container keep
+  `AUTHTRACKER_QUEUE_DIR` on a volume that survives it. A process killed while still copying leaves an incomplete copy,
+  which is discarded.
+- A leftover is never uploaded over newer data: if the run was resumed since and saved a file of that name, the old
+  copy is moved to the queue's `failed` folder instead. Recovering never deletes anything (`keep_last` applies again at
+  your next save).
+- The copy needs free disk space next to the offline queue (`AUTHTRACKER_QUEUE_DIR`), one per upload still waiting.
+  Copying a very large file takes a moment, though much less than sending it.
+- `at.log_model(..., background=True)` works for files, folders and PyTorch bundles. A library model object (sklearn,
+  `torch` flavor) cannot be logged in the background: `torch.save` it and pass the file.
+
+**Keep only the newest.** `at.save("epoch7.pth", keep_last=3)` uploads the file, then **permanently deletes** older files
+of the same series on that run: the same name apart from its last number. The file just saved is always kept, along with
+the highest numbered others. Nothing else on the run is touched. The server must allow deleting artifacts.
+
+**Fetch on another machine.** `at.download("runs:/<run_id>/latest.pth")` or `at.download("models:/<name>@production")`
+returns a local path. No run needs to be open.
 
 ## Outages
 

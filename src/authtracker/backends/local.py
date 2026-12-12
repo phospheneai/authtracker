@@ -161,6 +161,38 @@ class LocalBackend(Backend):
             return None
         return shutil.copy(source, Path(folder) / name)
 
+    def list_artifacts(self, run_id):
+        return sorted(p.name for p in self._artifacts(run_id).iterdir() if p.is_file())
+
+    def delete_artifact(self, run_id, name):
+        (self._artifacts(run_id) / Path(name).name).unlink()
+
+    def download(self, uri, folder):
+        source = self._locate(uri)
+        if not source.exists():
+            raise BackendError(f"Nothing found at {uri}")
+        target = Path(folder) / source.name
+        if source.is_dir():
+            shutil.copytree(source, target, dirs_exist_ok=True)
+        else:
+            shutil.copy(source, target)
+        return str(target)
+
+    def _locate(self, uri: str) -> Path:
+        scheme, _, rest = uri.partition(":/")
+        if scheme == "runs":
+            run_id, _, name = rest.partition("/")
+            return self._artifacts(run_id) / name
+        name, _, alias = rest.partition("@")
+        if alias:
+            version = self.get_alias(name, alias)
+        else:
+            name, _, version = rest.partition("/")
+        entry = self._registry().get(name, {}).get("versions", {}).get(version)
+        if entry is None:
+            raise BackendError(f"Nothing found at {uri}")
+        return Path(entry["uri"])
+
     def _summary(self, run: dict) -> Dict[str, Any]:
         return {
             "run_id": run["run_id"], "name": run["name"], "tags": run["tags"],

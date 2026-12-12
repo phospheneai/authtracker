@@ -150,27 +150,22 @@ def test_the_with_api_resumes_too(s):
 
 
 # ---------------------------------------------------------------- parameters
-def test_a_resumed_run_may_repeat_and_add_parameters_but_not_change_them(s):
+def test_a_resumed_run_keeps_its_parameters_and_records_changed_values_apart(s, caplog):
     at.init("m1", "exp", dataset_version="v1", resume=True, config={"lr": 0.1}, settings=s)
-    at.start("abc", config={"epochs": 5})
+    at.start("abc", config={"epochs": 5, "checkpoint": "none"})
     at.finish()
-    parent, child = session_with_config(s, {"lr": 0.1, "momentum": 0.9}, {"epochs": 5})       # same, plus a new one
-    params = get_backend(s).get_run(parent)["params"]
-    assert params == {"lr": "0.1", "momentum": "0.9"}
-    assert _count(s, "experiment") == 1
 
-    runs = _all_runs(s)
-    before = {r["id"]: r["status"] for r in runs}
-    with pytest.raises(at.ValidationError, match="lr was 0.1 and is now 0.01"):
-        at.init("m1", "exp", dataset_version="v1", resume=True, config={"lr": 0.01}, settings=s)
-    with pytest.raises(at.ValidationError, match="epochs was 5 and is now 50"):
-        at.init("m1", "exp", dataset_version="v1", resume=True, settings=s)
-        at.start("abc", config={"epochs": 50})
-    at.finish()
-    after = {r["id"]: r["status"] for r in _all_runs(s)}
-    assert {k: v for k, v in after.items() if k in before and v != "RUNNING"} == \
-        {k: v for k, v in before.items() if k in after and after[k] != "RUNNING"}     # refusing did not damage the old run
-    assert "FAILED" not in after.values()
+    with caplog.at_level(logging.WARNING, logger="authtracker"):
+        parent, child = session_with_config(s, {"lr": 0.01, "momentum": 0.9},              # changed, plus a new one
+                                            {"epochs": 5, "checkpoint": "epoch4.pth"})
+    b = get_backend(s)
+    assert b.get_run(parent)["params"] == {"lr": "0.1", "momentum": "0.9"}                  # originals kept
+    assert b.get_run(parent)["tags"]["resume1.lr"] == "0.01"
+    assert b.get_run(child)["params"] == {"epochs": "5", "checkpoint": "none"}
+    assert b.get_run(child)["tags"]["resume1.checkpoint"] == "epoch4.pth"
+    assert "resume1.lr" not in b.get_run(child)["tags"], "a run does not inherit the experiment's changes"
+    assert "lr: 0.1 -> 0.01" in caplog.text and "checkpoint: none -> epoch4.pth" in caplog.text
+    assert (_count(s, "experiment"), _count(s, "run")) == (1, 1)
 
 
 def session_with_config(s, parent_config, child_config):

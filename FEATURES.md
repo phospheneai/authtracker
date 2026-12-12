@@ -44,7 +44,7 @@ Resume
 - Runs started in a resumed experiment continue the earlier runs with the same names.
 - Steps carry on from the last logged step.
 - `at.restore(name)` downloads a file the run saved earlier (a checkpoint, say) and returns its path, or `None`.
-- Params can be repeated or added on resume, but not changed.
+- Params can be repeated or added on resume. A changed value keeps the original and is recorded as a tag, with a warning.
 - Files from earlier parts are kept (`.resume1`, `.resume2`).
 
 Moving between servers
@@ -59,6 +59,12 @@ Outages
 - Failed calls are retried.
 - If the server stays down, operations are queued on disk. `authtracker sync` uploads them later.
 - A down server never stops training.
+
+Long runs
+- `at.save` / `at.log_model` with `background=True`: snapshot, then upload in order without blocking training.
+- A background upload cut short by `kill -9` or out-of-memory is finished on resume, or by `authtracker sync`.
+- `at.save("epoch7.pth", keep_last=3)`: delete older numbered checkpoints.
+- `at.download("runs:/...")` / `at.download("models:/name@alias")`: fetch from any machine.
 
 ## Minor
 

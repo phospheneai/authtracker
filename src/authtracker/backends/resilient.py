@@ -19,6 +19,7 @@ import json
 import logging
 import os
 import shutil
+import threading
 import time
 import uuid
 from pathlib import Path
@@ -59,6 +60,7 @@ class ResilientBackend(Backend):
         self._atexit_registered = False
         self._idmap_file = self.dir / "idmap.json"
         self._idmap: Dict[str, str] = self._read_idmap()
+        self._replaying = threading.Lock()
 
     @property
     def captures_console(self) -> bool:  # type: ignore[override]
@@ -164,11 +166,23 @@ class ResilientBackend(Backend):
             self.inner.log_metrics(rid, a["metrics"], a["step"])
         elif op == "log_artifact":
             self.inner.log_artifact(rid, a["path"])
+        elif op == "log_model_dir":
+            self.inner.log_model_dir(rid, a["path"])
+        elif op == "log_model_files":
+            self.inner.log_model_files(rid, a["path"])
         else:
             raise BackendError(f"Unknown queued op {op!r}")
 
     def flush(self, *, force: bool = False, all_tokens: bool = False) -> int:
         """Replay queued operations in order. Returns how many were uploaded."""
+        if not self._replaying.acquire(blocking=False):
+            return 0                        # another thread is replaying; new writes queue behind it
+        try:
+            return self._replay(force, all_tokens)
+        finally:
+            self._replaying.release()
+
+    def _replay(self, force: bool, all_tokens: bool) -> int:
         files = self._entries(all_tokens)
         if not files:
             return 0
@@ -188,7 +202,7 @@ class ResilientBackend(Backend):
                     break
                 self._fail(path, e)
                 continue
-            if entry["op"] == "log_artifact":
+            if "path" in entry["args"]:
                 shutil.rmtree(Path(entry["args"]["path"]).parent, ignore_errors=True)
             path.unlink()
             done += 1
@@ -262,6 +276,22 @@ class ResilientBackend(Backend):
             self._mark_down()
             queue_copy()
 
+    def upload_model(self, op: str, run_id: str, folder: str) -> Optional[str]:
+        """`log_model_dir` or `log_model_files` that queues the files if the server is unreachable (returns None)."""
+        def queue_copy() -> None:
+            dest = self.dir / "files" / str(time.time_ns()) / "model"
+            shutil.copytree(folder, dest)
+            self._enqueue(op, {"run_id": run_id, "path": str(dest)})
+
+        self.flush()
+        if self._entries(False) or self._unresolved(run_id):
+            return queue_copy()
+        try:
+            return self._retry(lambda: getattr(self.inner, op)(self._res(run_id), folder))
+        except _Unreachable:
+            self._mark_down()
+            return queue_copy()
+
     # ------------------------------------------------------------------ not queueable
     def _read(self, what: str, fn: Callable[[], Any], run_id: Optional[str] = None) -> Any:
         self.flush()
@@ -300,6 +330,15 @@ class ResilientBackend(Backend):
     def download_artifact(self, run_id, name, folder):
         return self._read("download_artifact", lambda: self.inner.download_artifact(self._res(run_id), name, folder),
                           run_id)
+
+    def list_artifacts(self, run_id):
+        return self._read("list_artifacts", lambda: self.inner.list_artifacts(self._res(run_id)), run_id)
+
+    def delete_artifact(self, run_id, name):
+        return self._read("delete_artifact", lambda: self.inner.delete_artifact(self._res(run_id), name), run_id)
+
+    def download(self, uri, folder):
+        return self._read("download", lambda: self.inner.download(uri, folder))
 
     def find_run(self, experiment, name, tags, parent_id):
         return self._read("find_run", lambda: self.inner.find_run(experiment, name, tags, self._res(parent_id)),

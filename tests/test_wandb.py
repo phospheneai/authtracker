@@ -66,6 +66,15 @@ def test_log_model_takes_a_file_on_wandb_too(offline, tmp_path):
     assert len(_offline_runs(offline)) == 2
 
 
+def test_a_files_model_logs_in_the_background_on_wandb(offline, tmp_path):
+    (tmp_path / "w.pth").write_text("weights")
+    s = Settings(backend="wandb", owner="t", capture_env=False, queue_dir=str(tmp_path / "q"))
+    at.init("model1", "exp", settings=s)
+    at.start("a")
+    assert at.log_model(str(tmp_path / "w.pth"), background=True).result(timeout=60)
+    at.finish()
+
+
 def test_registry_is_clearly_unsupported(offline):
     from sklearn.linear_model import LogisticRegression
     s = Settings(backend="wandb", capture_env=False)
