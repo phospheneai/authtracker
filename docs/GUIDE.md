@@ -76,6 +76,7 @@ at.save("latest.pth", background=True)          # snapshot now, upload behind yo
 at.save("epoch7.pth", keep_last=3)              # keep the three newest epoch<n>.pth, delete older ones
 at.log_model("model.pth", background=True)      # files and PyTorch bundles can be logged in the background too
 path = at.download("runs:/<run_id>/latest.pth") # from any machine; also "models:/churn@production"
+w = at.download("models:/churn@production/weights.pth")   # one file of a model, not the whole folder
 ```
 More in [Checkpoints on long runs](#checkpoints-on-long-runs).
 
@@ -196,6 +197,7 @@ mlflow ui                  # or open your server's address to browse the runs
 | `at.register()` | Creates a model version from the current run (or `at.register(best)`). |
 | `at.promote(model, version, alias)` | Points an alias such as `staging` or `production` at a version. |
 | `at.rollback(model)` | Moves `production` back to the previous version. |
+| `at.get_version(model, alias_or_number)` | Describes a version: its number, run id and tags (set with `at.register(tags={...})`). |
 | `at.load_model(model, alias)` | Loads a model by alias, never by run id. |
 
 Good to know:
@@ -886,6 +888,11 @@ model.eval()
 
 `weights=False` works with PyTorch bundles. `at.load`, `at.restore` and `at.download` are the earlier names and still work.
 
+Loading a PyTorch bundle (by label, version or address) cleans up after itself: the download is deleted once the model is
+in memory. Paths you get back (`at.load_file`, a files model, `at.download`) are yours to delete. A library model such as
+sklearn loaded by version or address keeps its download in a temporary folder, so load those by label in a long-running
+service.
+
 ## Checkpoints on long runs
 
 **Upload in the background.** `at.save(path, background=True)` copies the file at once, returns, and uploads the copy
@@ -914,7 +921,12 @@ of the same series on that run: the same name apart from its last number. The fi
 the highest numbered others. Nothing else on the run is touched. The server must allow deleting artifacts.
 
 **Fetch on another machine.** `at.download("runs:/<run_id>/latest.pth")` or `at.download("models:/<name>@production")`
-returns a local path. No run needs to be open.
+returns a local path. No run needs to be open. Add a file name to fetch just that file:
+`at.download("models:/<name>@production/weights.pth")` gets the weights without the code and config around them.
+
+**Notes on a version.** `at.register(best, tags={"backbone_uri": "models:/backbone/3"})` stores tags on the version, and
+`at.get_version("detector")` returns `{"name", "version", "run_id", "tags"}` for the `production` version (or pass a
+number or another alias). It also turns an alias into a version number.
 
 ## Outages
 

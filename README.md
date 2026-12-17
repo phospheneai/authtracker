@@ -100,6 +100,8 @@ best = at.best_run("churn", "baseline", metric="f1")           # mode="min" for 
 version = at.register(best)                                    # new model version
 at.promote("churn", version, "production")                     # alias; gated by your rules
 at.rollback("churn")                                           # production -> previous version
+at.register(best, tags={"backbone": "models:/base/3"})         # notes on the version itself
+at.get_version("churn")["tags"]                                # read them back; also gives the version number
 model = at.load_model("churn", "production")                         # by alias, never by run id
 ```
 

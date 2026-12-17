@@ -8,12 +8,12 @@ import authtracker as at
 ```
 
 Public names: `init`, `start`, `log`, `save`, `log_model`, `restore`, `watch`, `finish`, `set_tags`, `current_run`, `alert`,
-`best_run`, `register`, `promote`, `rollback`, `load_model`, `load_file`, `load`, `export_model`, `import_model`, `export_all`, `import_all`, `load_bundle`, `run`, `Run`, `Settings`,
+`best_run`, `register`, `get_version`, `promote`, `rollback`, `load_model`, `load_file`, `load`, `export_model`, `import_model`, `export_all`, `import_all`, `load_bundle`, `run`, `Run`, `Settings`,
 `download`, `configure`, `get_settings`, `set_tracking_uri`, `get_tracking_uri`, and the errors `AuthTrackerError`, `ValidationError`, `PromotionError`,
 `BackendError`, `UnsupportedError`, `ConfigError`.
 
 - [Tracking](#tracking): `init`, `start`, `log`, `save`, `log_model`, `restore`, `watch`, `set_tags`, `finish`, `current_run`
-- [Versioning](#versioning): `best_run`, `register`, `promote`, `rollback`, `load_model`, `load_file`
+- [Versioning](#versioning): `best_run`, `register`, `get_version`, `promote`, `rollback`, `load_model`, `load_file`
 - [Moving a model](#moving-a-model-between-stores): `export_model`, `import_model`, `export_all`, `import_all`
 - [Bundles](#bundles): `save(flavor="bundle")`, `load_bundle`
 - [The `with` API](#the-with-api): `run`, `Run`
@@ -47,7 +47,7 @@ at.init(model=None, experiment=None, *, config=None, dataset=None, dataset_versi
 | `dataset` | none | The data used: a path, or `{"name", "version", "path", "hash"}`. A fingerprint is stored. `hash` is `manifest` (default), `contents` or `none`. |
 | `dataset_version` | none | A version label. Counts as the `dataset_version` tag. |
 | `owner` | `$AUTHTRACKER_OWNER`, then `$USER` | Who ran it. |
-| `tags` | none | Extra tags (strings). |
+| `tags` | none | Extra tags. Values are stored as text, so `{"layers": 12}` becomes `"12"`. |
 | `save_code` | `AUTHTRACKER_SAVE_CODE` | Save the uncommitted changes and the running script. |
 | `image` | `AUTHTRACKER_IMAGE` | The container image, ideally `name@sha256:...`. |
 | `system_metrics` | `AUTHTRACKER_SYSTEM_METRICS` | Record CPU, memory and GPU use. |
