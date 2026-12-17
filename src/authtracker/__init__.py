@@ -7,7 +7,7 @@ from .run import Run, run
 from .simple import alert, current_run, finish, init, load_file, log, log_model, restore, save, set_tags, start, watch
 from .settings import ConfigError, Settings, configure, get_settings, get_tracking_uri, set_tracking_uri
 
-__version__ = "0.0.10"
+__version__ = "0.0.11"
 
 __all__ = [
     "init", "start", "log", "save", "log_model", "restore", "watch", "finish", "set_tags", "current_run", "alert",
