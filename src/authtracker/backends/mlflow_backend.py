@@ -139,8 +139,7 @@ class MlflowBackend(Backend):
 
     # ---- runs (fluent API for start/end so nested runs and log_model work)
     def start_run(self, experiment, run_name, tags, parent_id):
-        if parent_id is None:
-            mlflow.set_experiment(experiment)
+        mlflow.set_experiment(experiment)       # also for a child: a resumed parent leaves another one active
         run = mlflow.start_run(run_name=run_name, nested=parent_id is not None, tags=tags,
                                **self._system_metrics_args())
         return run.info.run_id

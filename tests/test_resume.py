@@ -113,6 +113,17 @@ def test_a_different_name_is_a_new_run_under_the_resumed_experiment(s):
     assert (_count(s, "experiment"), _count(s, "run")) == (1, 2)
 
 
+def test_a_new_child_of_a_resumed_parent_stays_in_the_parents_experiment(s, monkeypatch):
+    """In a fresh process nothing has selected the experiment yet, so a new child used to land in 'Default'."""
+    session(s, 1)
+    if s.backend == "mlflow":
+        from mlflow.tracking import fluent
+        monkeypatch.setattr(fluent, "_active_experiment_id", None)     # as in a new process
+        monkeypatch.delenv("MLFLOW_EXPERIMENT_ID", raising=False)      # set_experiment leaves this behind too
+    session(s, 1, name="brand-new-name")
+    assert "brand-new-name" in [r["name"] for r in _all_runs(s)]      # _all_runs only looks in the model's experiment
+
+
 def test_start_has_no_resume_argument(s):
     at.init("m1", "exp", dataset_version="v1", resume=True, settings=s)
     with pytest.raises(TypeError):
