@@ -432,7 +432,7 @@ def run(model: str, experiment: str, *, owner: Optional[str] = None,
                                                  ("system_metrics", system_metrics)) if v is not None}
     if overrides:
         s = dataclasses.replace(s, **overrides)
-    all_tags: Dict[str, str] = {**(tags or {}), "model": model, "experiment": experiment,
+    all_tags: Dict[str, str] = {**{k: str(v) for k, v in (tags or {}).items()}, "model": model, "experiment": experiment,
                                 "owner": owner or s.owner}
     if dataset_version:
         all_tags["dataset_version"] = dataset_version

@@ -168,8 +168,12 @@ class Backend(ABC):
         raise self._unsupported("importing models")
 
     # ------------------------------------------------------------------ optional: registry
-    def register(self, run_id: str, name: str, model_uri: str) -> str:
-        """Create a new model version and return its version string."""
+    def register(self, run_id: str, name: str, model_uri: str, tags: Optional[Dict[str, str]] = None) -> str:
+        """Create a new model version (with optional tags) and return its version string."""
+        raise self._unsupported("the model registry")
+
+    def version_info(self, name: str, version: str) -> Dict[str, Any]:
+        """{"run_id": ..., "tags": {...}} of a version; raises BackendError if it does not exist."""
         raise self._unsupported("the model registry")
 
     def set_alias(self, name: str, version: str, alias: str) -> None:

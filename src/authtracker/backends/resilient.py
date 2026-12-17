@@ -373,9 +373,12 @@ class ResilientBackend(Backend):
     def import_all(self, src):
         return self._read("import_all", lambda: self.inner.import_all(src))
 
-    def register(self, run_id, name, model_uri):
+    def register(self, run_id, name, model_uri, tags=None):
         return self._read("register",
-                          lambda: self.inner.register(self._res(run_id), name, model_uri), run_id)
+                          lambda: self.inner.register(self._res(run_id), name, model_uri, tags), run_id)
+
+    def version_info(self, name, version):
+        return self._read("version_info", lambda: self.inner.version_info(name, version))
 
     def set_alias(self, name, version, alias):
         return self._read("set_alias", lambda: self.inner.set_alias(name, version, alias))

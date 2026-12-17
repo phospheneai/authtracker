@@ -339,10 +339,20 @@ class MlflowBackend(Backend):
         return mlflow_transfer.import_all(self.client, src)
 
     # ---- registry
-    def register(self, run_id, name, model_uri):
+    def register(self, run_id, name, model_uri, tags=None):
         mv = mlflow.register_model(model_uri, name)
         self.client.set_model_version_tag(name, mv.version, TAG_RUN_ID, run_id)
+        for key, value in (tags or {}).items():
+            self.client.set_model_version_tag(name, mv.version, key, value)
         return str(mv.version)
+
+    def version_info(self, name, version):
+        try:
+            mv = self.client.get_model_version(name, str(version))
+        except mlflow.exceptions.MlflowException:
+            raise BackendError(f"Model {name!r} version {version} does not exist") from None
+        return {"run_id": mv.tags.get(TAG_RUN_ID) or mv.run_id,
+                "tags": {k: v for k, v in mv.tags.items() if k != TAG_RUN_ID}}
 
     def set_alias(self, name, version, alias):
         self.client.set_registered_model_alias(name, alias, version)

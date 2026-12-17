@@ -178,6 +178,10 @@ Downloads by address and returns the local path, with no run open: `runs:/<run_i
 `models:/<name>/<version>`. `folder` defaults to a new temporary folder. A model address gives a folder of its files.
 MLflow and the `local` backend; W&B raises `UnsupportedError`.
 
+To fetch one file instead of the whole model, add its name to the address, for example
+`at.download("models:/churn@production/weights.pth")` (also `models:/<name>/<version>/<file>` and the address
+`log_model` returned, plus `/<file>`). For a 3 GB bundle that is the weights only, without the code and config.
+
 ### `at.finish()`
 
 Closes the open runs. Optional: it also happens when the script ends, as `FAILED` (with the traceback saved
@@ -199,11 +203,18 @@ A **version** is an integer the registry assigns. An **alias** (`staging`, `prod
 The best run of `experiment` under `model` by `metric`, or `None` if there are no runs. `mode="min"` for loss.
 Returns a dict: `{"run_id", "name", "metrics", "params", "tags"}`.
 
-### `at.register(run=None, name=None)`
+### `at.register(run=None, name=None, *, tags=None)`
 
 Creates a model version from the model logged in `run`: a `Run`, a run id, or the dict from `best_run`.
 Default is the current run. `name` defaults to the model name. Returns the version. Raises
-`ValidationError` if the run has no logged model.
+`ValidationError` if the run has no logged model. `tags` is a dict stored on the version (values become text),
+for facts about the version such as `{"backbone_uri": "models:/backbone/3"}`.
+
+### `at.get_version(name, version="production")`
+
+Describes one version: `{"name", "version", "run_id", "tags"}`. `version` is a number or an alias, so
+`at.get_version("churn")["version"]` is the number `production` points at now, and `["tags"]` are the tags given
+to `register`. Raises `ValidationError` for an unknown alias and `BackendError` for an unknown version.
 
 ### `at.promote(name, version, to)`
 

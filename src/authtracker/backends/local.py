@@ -229,13 +229,20 @@ class LocalBackend(Backend):
         return found[:limit]
 
     # ---- registry
-    def register(self, run_id, name, model_uri):
+    def register(self, run_id, name, model_uri, tags=None):
         reg = self._registry()
         entry = reg.setdefault(name, {"versions": {}, "aliases": {}})
         version = str(len(entry["versions"]) + 1)
-        entry["versions"][version] = {"run_id": run_id, "uri": model_uri}
+        entry["versions"][version] = {"run_id": run_id, "uri": model_uri, "tags": dict(tags or {})}
         self._save_registry(reg)
         return version
+
+    def version_info(self, name, version):
+        try:
+            entry = self._registry()[name]["versions"][str(version)]
+        except KeyError:
+            raise BackendError(f"Model {name!r} version {version} does not exist") from None
+        return {"run_id": entry["run_id"], "tags": dict(entry.get("tags", {}))}
 
     def set_alias(self, name, version, alias):
         reg = self._registry()

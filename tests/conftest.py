@@ -1,3 +1,6 @@
+import os
+import shutil
+
 import pytest
 
 
@@ -19,6 +22,36 @@ def _skip_mlflow_requirements_inference():
     patch = pytest.MonkeyPatch()
     patch.setattr(mlflow.models, "infer_pip_requirements",
                   lambda model_uri, flavor, fallback=None, **kwargs: list(fallback or []))
+    yield
+    patch.undo()
+
+
+@pytest.fixture(autouse=True, scope="session")
+def _reuse_a_prepared_mlflow_database(tmp_path_factory):
+    """A new SQLite store makes MLflow create every table and run its migrations, about a second each time, and
+    nearly every MLflow test starts one. Prepare one database per worker and copy it for each new store."""
+    try:
+        from mlflow.store.model_registry.sqlalchemy_store import SqlAlchemyStore as RegistryStore
+        from mlflow.store.tracking.sqlalchemy_store import SqlAlchemyStore as TrackingStore
+    except ImportError:                       # MLflow not installed (or the light client): no database to prepare
+        yield
+        return
+    folder = tmp_path_factory.mktemp("mlflow-template")
+    template = folder / "template.db"
+    TrackingStore(f"sqlite:///{template}", str(folder / "artifacts"))
+    patch = pytest.MonkeyPatch()
+
+    def copying(original):
+        def __init__(self, db_uri, *args, **kwargs):
+            if str(db_uri).startswith("sqlite:///"):
+                path = str(db_uri)[len("sqlite:///"):]
+                if path and not os.path.exists(path) and os.path.isdir(os.path.dirname(path) or "."):
+                    shutil.copy(template, path)
+            original(self, db_uri, *args, **kwargs)
+        return __init__
+
+    for store in (TrackingStore, RegistryStore):
+        patch.setattr(store, "__init__", copying(store.__init__))
     yield
     patch.undo()
 

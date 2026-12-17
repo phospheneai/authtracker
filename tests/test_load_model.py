@@ -94,6 +94,19 @@ def test_load_model_by_label_number_and_address(s, make_class):
     assert same(at.load("churn"), one, x)                          # the earlier name still works
 
 
+def test_loading_a_bundle_leaves_nothing_in_the_temp_folder(s, make_class, tmp_path, monkeypatch):
+    import glob
+    import tempfile
+    mine = tmp_path / "scratch"
+    mine.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(mine))
+    (one, _), (first_uri, _), x = two_versions(make_class)
+    for ref in ("churn", ("churn", 1), first_uri, "models:/churn/1"):
+        model = at.load_model(*ref) if isinstance(ref, tuple) else at.load_model(ref)
+        assert same(model, one, x)
+    assert glob.glob(str(mine / "authtracker-*")) == []
+
+
 def test_load_model_takes_a_model_that_was_never_registered(s, make_class):
     Net = make_class()
     at.init("churn", "baseline")

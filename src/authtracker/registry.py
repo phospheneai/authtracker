@@ -5,7 +5,7 @@ import os
 import shutil
 import tempfile
 from pathlib import Path
-from typing import Any, Dict, Optional, Union
+from typing import Any, Dict, Mapping, Optional, Union
 
 from . import bundle, uploads
 from .backends import Backend, get_backend
@@ -42,8 +42,11 @@ def best_run(model: str, experiment: str, metric: str, mode: str = "max",
 
 
 def register(run: Optional[RunRef] = None, name: Optional[str] = None, *,
-             settings=None, backend=None) -> str:
-    """Create a new model version from the model logged in `run` (default: the current run)."""
+             tags: Optional[Mapping[str, Any]] = None, settings=None, backend=None) -> str:
+    """Create a new model version from the model logged in `run` (default: the current run).
+
+    `tags` are stored on the version (values become text); read them back with `get_version`.
+    """
     uploads.wait()
     _, b = _ctx(settings, backend)
     if run is None:
@@ -53,7 +56,25 @@ def register(run: Optional[RunRef] = None, name: Optional[str] = None, *,
     uri = info["tags"].get(TAG_MODEL_URI)
     if not uri:
         raise ValidationError("This run has no logged model; call run.log_model(...) first")
-    return b.register(info["run_id"], name or info["tags"]["model"], uri)
+    model = name or info["tags"]["model"]
+    if tags:
+        return b.register(info["run_id"], model, uri, {k: str(v) for k, v in tags.items()})
+    return b.register(info["run_id"], model, uri)
+
+
+def get_version(name: str, version: Union[str, int] = "production", *, settings=None, backend=None) -> Dict[str, Any]:
+    """Describe one model version: {"name", "version", "run_id", "tags"}.
+
+    `version` is a number, or an alias such as "production" (the default), which is turned into its number.
+    """
+    _, b = _ctx(settings, backend)
+    number = str(version)
+    if not number.isdigit():
+        found = b.get_alias(name, number)
+        if found is None:
+            raise ValidationError(f"Model {name!r} has no alias {number!r}")
+        number = found
+    return {"name": name, "version": number, **b.version_info(name, number)}
 
 
 def _metric(b: Backend, name: str, version: str, metric: str) -> Optional[float]:
@@ -155,9 +176,14 @@ def _load_at(b: Backend, address: str, *, weights: bool, device: str, pickle: bo
         with tempfile.TemporaryDirectory(prefix="authtracker-skeleton-") as root:
             _fetch_without_weights(b, address, Path(root))
             return bundle.load_dir(root, device=device, pickle=pickle, weights=False)
-    path = address if local else b.download(address, tempfile.mkdtemp(prefix="authtracker-load-"))
+    folder = None if local else tempfile.mkdtemp(prefix="authtracker-load-")
+    path = address if local else b.download(address, folder)
     if os.path.isfile(os.path.join(path, bundle.MANIFEST)):
-        return bundle.load_dir(path, device=device, pickle=pickle)
+        try:
+            return bundle.load_dir(path, device=device, pickle=pickle)
+        finally:
+            if folder:                      # only what we downloaded, never the caller's own folder, never the caller's own folder
+                shutil.rmtree(folder, ignore_errors=True)
     if os.path.isfile(path) or os.path.isfile(os.path.join(path, "MLmodel")):
         return b.load_folder(path)
     return path
