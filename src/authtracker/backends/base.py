@@ -29,6 +29,11 @@ _TRANSIENT_NAMES = {"ConnectionError", "Timeout", "ConnectTimeout", "ReadTimeout
                     "TimeoutError", "OperationalError"}
 
 
+def named(name: str) -> Dict[str, str]:
+    """`name=` for a backend call, only when it is not the default (a backend written earlier does not take it)."""
+    return {} if name == "model" else {"name": name}
+
+
 class Backend(ABC):
     api_version = BACKEND_API_VERSION
     # True if the platform already buffers writes while offline (for example W&B's offline mode).
@@ -127,12 +132,13 @@ class Backend(ABC):
         """Log a model for the run, set the TAG_MODEL_URI tag on it and return the URI."""
         raise self._unsupported("logging models")
 
-    def log_model_dir(self, run_id: str, local_dir: str) -> str:
+    def log_model_dir(self, run_id: str, local_dir: str, name: str = "model") -> str:
         """Store a folder as the run's model (a PyTorch bundle), set TAG_MODEL_URI and return its URI.
-        `register` must then be able to make a version from that URI."""
+        `register` must then be able to make a version from that URI. `name` is what the model is called in the UI
+        (a backend with no such name may ignore it)."""
         raise self._unsupported("saving model bundles")
 
-    def log_model_files(self, run_id: str, local_dir: str) -> str:
+    def log_model_files(self, run_id: str, local_dir: str, name: str = "model") -> str:
         """Store a folder of files as the run's model, with no loader (`at.log_model("weights.pth")`), set
         TAG_MODEL_URI and return its URI. `register` must then be able to make a version from that URI."""
         raise self._unsupported("saving files as a model")
@@ -173,8 +179,13 @@ class Backend(ABC):
         raise self._unsupported("the model registry")
 
     def version_info(self, name: str, version: str) -> Dict[str, Any]:
-        """{"run_id": ..., "tags": {...}} of a version; raises BackendError if it does not exist."""
+        """{"run_id": ..., "tags": {...}, "aliases": [...]} of a version; raises BackendError if it does not exist."""
         raise self._unsupported("the model registry")
+
+    def delete_version(self, name: str, version: str) -> None:
+        """Permanently delete a model version, the aliases that point at it, and the logged model it was made from
+        (unless another version still uses that). Raises BackendError if the version does not exist."""
+        raise self._unsupported("deleting model versions")
 
     def set_alias(self, name: str, version: str, alias: str) -> None:
         raise self._unsupported("the model registry")

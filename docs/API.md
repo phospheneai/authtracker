@@ -8,12 +8,12 @@ import authtracker as at
 ```
 
 Public names: `init`, `start`, `log`, `save`, `log_model`, `restore`, `watch`, `finish`, `set_tags`, `current_run`, `alert`,
-`best_run`, `register`, `get_version`, `promote`, `rollback`, `load_model`, `load_file`, `load`, `export_model`, `import_model`, `export_all`, `import_all`, `load_bundle`, `run`, `Run`, `Settings`,
+`best_run`, `register`, `get_version`, `delete_version`, `promote`, `rollback`, `load_model`, `load_file`, `load`, `export_model`, `import_model`, `export_all`, `import_all`, `load_bundle`, `run`, `Run`, `Settings`,
 `download`, `configure`, `get_settings`, `set_tracking_uri`, `get_tracking_uri`, and the errors `AuthTrackerError`, `ValidationError`, `PromotionError`,
 `BackendError`, `UnsupportedError`, `ConfigError`.
 
 - [Tracking](#tracking): `init`, `start`, `log`, `save`, `log_model`, `restore`, `watch`, `set_tags`, `finish`, `current_run`
-- [Versioning](#versioning): `best_run`, `register`, `get_version`, `promote`, `rollback`, `load_model`, `load_file`
+- [Versioning](#versioning): `best_run`, `register`, `get_version`, `delete_version`, `promote`, `rollback`, `load_model`, `load_file`
 - [Moving a model](#moving-a-model-between-stores): `export_model`, `import_model`, `export_all`, `import_all`
 - [Bundles](#bundles): `save(flavor="bundle")`, `load_bundle`
 - [The `with` API](#the-with-api): `run`, `Run`
@@ -98,7 +98,7 @@ at.save("confusion_matrix.png")                # on this trial only
 A weights file saved here is a plain file in the run's Artifacts tab. It is not a model and cannot be registered. To
 version a file as a model, use `at.log_model(path)`.
 
-### `at.log_model(model, *, experiment=False, background=False, **kwargs)`
+### `at.log_model(model, *, experiment=False, background=False, name="model", **kwargs)`
 
 Saves a **model** so it can be versioned: registered, given an alias, and loaded by alias. The model is stored in
 MLflow's model section (a logged model) and linked to the run, so the run shows what it produced. Returns the model's URI.
@@ -109,6 +109,9 @@ MLflow's model section (a logged model) and linked to the run, so the run shows 
 | a PyTorch model with `flavor="bundle"` | an authtracker bundle (your architecture file, weights, inference script). See [Bundles](#bundles). |
 | a PyTorch model with `flavor="pickle"` | a pickled object |
 | a path to a file or a folder | stored as files, with no loader. `at.load(...)` gives back a folder with them. |
+
+`name` is what the model is called in the MLflow UI (default `"model"`), for example `name="detector"`. It is not the
+registered model's name, which `at.register(name=...)` sets.
 
 Keyword arguments for a model object include `flavor`, `input_example`, `code_paths`, `pip_requirements` and
 `serialization_format`. Giving them with a file or folder raises `ValidationError`. A folder with no files in it
@@ -207,14 +210,24 @@ Returns a dict: `{"run_id", "name", "metrics", "params", "tags"}`.
 
 Creates a model version from the model logged in `run`: a `Run`, a run id, or the dict from `best_run`.
 Default is the current run. `name` defaults to the model name. Returns the version. Raises
-`ValidationError` if the run has no logged model. `tags` is a dict stored on the version (values become text),
+`ValidationError` if the run has no logged model; when you pass the experiment run (what `at.init` returned) the message
+says that a model logged after `at.start` belongs to the trial, so register the trial. `tags` is a dict stored on the version (values become text),
 for facts about the version such as `{"backbone_uri": "models:/backbone/3"}`.
 
 ### `at.get_version(name, version="production")`
 
-Describes one version: `{"name", "version", "run_id", "tags"}`. `version` is a number or an alias, so
+Describes one version: `{"name", "version", "run_id", "tags", "aliases"}`. `version` is a number or an alias, so
 `at.get_version("churn")["version"]` is the number `production` points at now, and `["tags"]` are the tags given
 to `register`. Raises `ValidationError` for an unknown alias and `BackendError` for an unknown version.
+
+### `at.delete_version(name, version, *, force=False)`
+
+**Permanently** deletes one model version, the aliases that point at it, and the logged model (and its files) it was
+made from. The run that produced the model is kept, and the version number is never reused. `version` is a number.
+A version that an alias such as `production` points at is refused with `ValidationError` unless `force=True`
+(`previous-<alias>` bookmarks do not count). If another version was made from the same logged model, that model stays
+until the last of them is deleted. `BackendError` for a version that does not exist; MLflow and `local` backends.
+Runs deleted in the UI stay in the database until the server admin runs `mlflow gc`.
 
 ### `at.promote(name, version, to)`
 

@@ -232,15 +232,16 @@ class MlflowBackend(Backend):
                 "(call it inside the `with` block of the run that owns the model)"
             )
         flavor = flavor or _detect_flavor(model)
+        name = kwargs.pop("name", "model")
         module = importlib.import_module(f"mlflow.{flavor}")
         # pyfunc takes the model as `python_model=`; other flavors take it positionally.
         args, kw = ((), {"python_model": model}) if flavor == "pyfunc" else ((model,), {})
         try:
             with _on_cpu_while_saving(model, flavor):
                 try:
-                    info = module.log_model(*args, name="model", **kw, **kwargs)
+                    info = module.log_model(*args, name=name, **kw, **kwargs)
                 except TypeError:  # older MLflow
-                    info = module.log_model(*args, artifact_path="model", **kw, **kwargs)
+                    info = module.log_model(*args, artifact_path=name, **kw, **kwargs)
         except Exception as e:
             hint = _pytorch_save_hint(e, flavor, kwargs)
             if hint:
@@ -273,12 +274,12 @@ class MlflowBackend(Backend):
                                        order_by=[order], max_results=limit)
         return [self._summary(r) for r in runs]
 
-    def _log_logged_model(self, run_id, local_dir, model_type):
+    def _log_logged_model(self, run_id, local_dir, model_type, name="model"):
         """A folder kept as it is, inside an MLflow 'logged model' (so it can be registered), and linked to the run
         so the run's page lists it, like a model saved by MLflow itself."""
         from mlflow.entities import LoggedModelOutput
         exp_id = self.client.get_run(run_id).info.experiment_id
-        lm = self.client.create_logged_model(experiment_id=exp_id, name="model", source_run_id=run_id,
+        lm = self.client.create_logged_model(experiment_id=exp_id, name=name, source_run_id=run_id,
                                              model_type=model_type)
         try:
             self.client.log_model_artifacts(lm.model_id, local_dir)
@@ -291,13 +292,13 @@ class MlflowBackend(Backend):
         self.client.set_tag(run_id, TAG_MODEL_URI, uri)
         return uri
 
-    def log_model_dir(self, run_id, local_dir):
+    def log_model_dir(self, run_id, local_dir, name="model"):
         from .. import bundle
-        return self._log_logged_model(run_id, local_dir, bundle.MODEL_TYPE)
+        return self._log_logged_model(run_id, local_dir, bundle.MODEL_TYPE, name)
 
-    def log_model_files(self, run_id, local_dir):
+    def log_model_files(self, run_id, local_dir, name="model"):
         from .. import bundle
-        return self._log_logged_model(run_id, local_dir, bundle.FILES_TYPE)
+        return self._log_logged_model(run_id, local_dir, bundle.FILES_TYPE, name)
 
     def _download_model_of_type(self, name, alias, model_type, dst):
         try:
@@ -351,7 +352,38 @@ class MlflowBackend(Backend):
         except mlflow.exceptions.MlflowException:
             raise BackendError(f"Model {name!r} version {version} does not exist") from None
         return {"run_id": mv.tags.get(TAG_RUN_ID) or mv.run_id,
-                "tags": {k: v for k, v in mv.tags.items() if k != TAG_RUN_ID}}
+                "tags": {k: v for k, v in mv.tags.items() if k != TAG_RUN_ID},
+                "aliases": sorted(mv.aliases)}
+
+    def delete_version(self, name, version):
+        try:
+            mv = self.client.get_model_version(name, str(version))
+        except mlflow.exceptions.MlflowException:
+            raise BackendError(f"Model {name!r} version {version} does not exist") from None
+        for alias in mv.aliases:
+            self.client.delete_registered_model_alias(name, alias)
+        self.client.delete_model_version(name, str(version))
+        source = mv.source
+        if not source.startswith("models:/m-"):
+            return                                              # not a logged model (an older model saved by MLflow)
+        still_used = self.client.search_model_versions(filter_string=f"source_path = {_quote(source)}")
+        run_id = mv.tags.get(TAG_RUN_ID) or mv.run_id
+        if not still_used:
+            self._delete_logged_model(source[len("models:/"):])
+            if run_id and self.client.get_run(run_id).data.tags.get(TAG_MODEL_URI) == source:
+                self.client.delete_tag(run_id, TAG_MODEL_URI)       # so `register` cannot pick a deleted model
+
+    def _delete_logged_model(self, model_id):
+        """Remove the logged model's row and, as far as the server allows, its files."""
+        from mlflow.store.artifact.artifact_repository_registry import get_artifact_repository
+        location = self.client.get_logged_model(model_id).artifact_location
+        self.client.delete_logged_model(model_id)
+        try:
+            get_artifact_repository(location).delete_artifacts()
+        except Exception as e:
+            logging.getLogger("authtracker").warning(
+                "Deleted logged model %s, but could not delete its files at %s (%s: %s)",
+                model_id, location, type(e).__name__, e)
 
     def set_alias(self, name, version, alias):
         self.client.set_registered_model_alias(name, alias, version)

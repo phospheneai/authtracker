@@ -19,7 +19,7 @@ from typing import Any, Dict, Iterable, Iterator, Mapping, Optional, Sequence, U
 from . import alerts as _alerts
 from . import bundle, capture, uploads, utils
 from .backends import Backend, get_backend
-from .backends.base import TAG_LEVEL
+from .backends.base import TAG_LEVEL, named
 from .errors import BackendError, UnsupportedError, ValidationError
 from .settings import Settings, get_settings
 from .utils import capture_env_tags, requirements_text
@@ -159,17 +159,17 @@ class Run:
         os.makedirs(folder, exist_ok=True)
         return self._backend.download_artifact(self.id, name, folder)
 
-    def log_model(self, model: Any, flavor: Optional[str] = None, **kwargs: Any) -> str:
+    def log_model(self, model: Any, flavor: Optional[str] = None, *, name: str = "model", **kwargs: Any) -> str:
         """Log a model; call it inside the `with` block of the run that owns it.
 
         flavor="bundle" stores a PyTorch model as a plain folder (architecture file, weights, sample
-        inference script, requirements): see authtracker.bundle.
+        inference script, requirements): see authtracker.bundle. `name` is what the model is called in the UI.
         """
         if flavor in (bundle.FLAVOR, bundle.PICKLE_FLAVOR):
             with tempfile.TemporaryDirectory(prefix="authtracker-bundle-") as folder:
                 self.build_bundle(model, folder, flavor, **kwargs)
-                return self._backend.log_model_dir(self.id, folder)
-        return self._backend.log_model(self.id, model, flavor, **kwargs)
+                return self._backend.log_model_dir(self.id, folder, **named(name))
+        return self._backend.log_model(self.id, model, flavor, **named(name), **kwargs)
 
     def build_bundle(self, model: Any, folder: str, flavor: str, **kwargs: Any) -> None:
         """Write the PyTorch bundle (or pickle) of `model` into `folder`, without uploading it."""
@@ -177,24 +177,24 @@ class Run:
         container = {k[len("container_"):]: v for k, v in self.tags.items() if k.startswith("container_")}
         builder(model, folder, context={"container": container or None}, **kwargs)
 
-    def upload_model(self, folder: str, *, files: bool) -> Optional[str]:
+    def upload_model(self, folder: str, *, files: bool, name: str = "model") -> Optional[str]:
         """Upload a prepared model folder, queuing it if the server is down (then the result is None).
         `files` is True for a plain files model, False for a bundle."""
-        uri = self._store_model_folder(folder, files)
+        uri = self._store_model_folder(folder, files, name)
         self._note_saved("model")
         return uri
 
-    def _store_model_folder(self, folder: str, files: bool) -> Optional[str]:
+    def _store_model_folder(self, folder: str, files: bool, name: str = "model") -> Optional[str]:
         operation = "log_model_files" if files else "log_model_dir"
         queued = getattr(self._backend, "upload_model", None)
         try:
             if queued is not None:
-                return queued(operation, self.id, folder)
-            return getattr(self._backend, operation)(self.id, folder)
+                return queued(operation, self.id, folder, **named(name))
+            return getattr(self._backend, operation)(self.id, folder, **named(name))
         except UnsupportedError:
             if not files:
                 raise
-            return self._backend.log_model(self.id, folder, None)
+            return self._backend.log_model(self.id, folder, None, **named(name))
 
     @staticmethod
     def check_model_path(path: str) -> None:
@@ -205,7 +205,7 @@ class Run:
                 f"{path!r} has no files in it, so there is nothing to save as a model. "
                 "Write the files first, then call log_model.")
 
-    def log_model_files(self, path: "Union[str, os.PathLike[str]]") -> str:
+    def log_model_files(self, path: "Union[str, os.PathLike[str]]", *, name: str = "model") -> str:
         """Store a file or a folder as this run's model, with no loader: it can be registered, promoted and
         downloaded, and `load` gives back the folder. Use `log_model` for a model object you want rebuilt."""
         path = os.fspath(path)
@@ -216,10 +216,10 @@ class Run:
                 shutil.copy(path, staging)
                 folder = staging
             try:
-                return self._backend.log_model_files(self.id, folder)
+                return self._backend.log_model_files(self.id, folder, **named(name))
             except UnsupportedError:
                 # a backend that takes a path as the model itself (Weights & Biases stores it as a model artifact)
-                return self._backend.log_model(self.id, path, None)
+                return self._backend.log_model(self.id, path, None, **named(name))
 
     def child(self, name: str, params: Optional[Mapping[str, Any]] = None, resume: bool = False):
         """Start a nested child run (the 'run' level). With resume=True, continue the latest earlier run

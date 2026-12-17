@@ -51,12 +51,13 @@ class Spec:
     kind: str                                       # FILES, FILES_MODEL or BUNDLE
     names: List[str]
     keep_last: Optional[int] = None
+    model_name: str = "model"                       # what a model job is called in the UI
 
 
 def upload(run: Any, spec: Spec, data: Path) -> Optional[str]:
     """Send one snapshot to `run`. Returns the model URI for a model job."""
     if spec.kind != FILES:
-        return run.upload_model(str(data), files=spec.kind == FILES_MODEL)
+        return run.upload_model(str(data), files=spec.kind == FILES_MODEL, name=spec.model_name)
     for name in spec.names:
         run.log_artifact(str(data / name))
     if spec.keep_last is not None:

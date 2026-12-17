@@ -200,11 +200,12 @@ class WandbBackend(Backend):
         """
         run, rec = self._open(run_id), self._records[run_id]
         code_paths = kwargs.pop("code_paths", None) or []
+        given_name = kwargs.pop("name", None)
         requirements = kwargs.pop("pip_requirements", None)
         if kwargs:
             raise BackendError(f"The wandb backend does not support log_model options {sorted(kwargs)}"
                                " (supported: code_paths, pip_requirements)")
-        name = f"model-{run_id.split('/', 1)[1]}"
+        name = given_name or f"model-{run_id.split('/', 1)[1]}"
         art = self._wandb.Artifact(name, type="model", metadata={"run": run_id, **{
             k: v for k, v in rec["tags"].items() if k in ("model", "experiment")}})
         if isinstance(model, (str, os.PathLike)) and os.path.exists(model):

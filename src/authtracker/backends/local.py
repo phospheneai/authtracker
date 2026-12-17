@@ -104,12 +104,12 @@ class LocalBackend(Backend):
             pickle.dump(model, f)
         return self._set_model(run_id, target)
 
-    def log_model_dir(self, run_id, local_dir):
+    def log_model_dir(self, run_id, local_dir, name="model"):
         target = self._new_model_path(run_id, "model_bundle")
         shutil.copytree(local_dir, target)
         return self._set_model(run_id, target)
 
-    def log_model_files(self, run_id, local_dir):
+    def log_model_files(self, run_id, local_dir, name="model"):
         target = self._new_model_path(run_id, "model_files")
         shutil.copytree(local_dir, target)
         return self._set_model(run_id, target)
@@ -232,7 +232,9 @@ class LocalBackend(Backend):
     def register(self, run_id, name, model_uri, tags=None):
         reg = self._registry()
         entry = reg.setdefault(name, {"versions": {}, "aliases": {}})
-        version = str(len(entry["versions"]) + 1)
+        number = entry.get("last", len(entry["versions"])) + 1       # never reuse the number of a deleted version
+        entry["last"] = number
+        version = str(number)
         entry["versions"][version] = {"run_id": run_id, "uri": model_uri, "tags": dict(tags or {})}
         self._save_registry(reg)
         return version
@@ -242,7 +244,26 @@ class LocalBackend(Backend):
             entry = self._registry()[name]["versions"][str(version)]
         except KeyError:
             raise BackendError(f"Model {name!r} version {version} does not exist") from None
-        return {"run_id": entry["run_id"], "tags": dict(entry.get("tags", {}))}
+        aliases = sorted(a for a, v in self._registry()[name]["aliases"].items() if v == str(version))
+        return {"run_id": entry["run_id"], "tags": dict(entry.get("tags", {})), "aliases": aliases}
+
+    def delete_version(self, name, version):
+        reg = self._registry()
+        versions = reg.get(name, {}).get("versions", {})
+        if str(version) not in versions:
+            raise BackendError(f"Model {name!r} version {version} does not exist")
+        gone = versions.pop(str(version))
+        reg[name]["aliases"] = {a: v for a, v in reg[name]["aliases"].items() if v != str(version)}
+        self._save_registry(reg)
+        if any(v["uri"] == gone["uri"] for m in reg.values() for v in m["versions"].values()):
+            return                                              # another version was made from the same model
+        folder = Path(gone["uri"]).parent
+        if folder.name.startswith("model-") and self.root.resolve() in folder.resolve().parents:
+            shutil.rmtree(folder, ignore_errors=True)
+        run = self._load(gone["run_id"])
+        if run["tags"].get(TAG_MODEL_URI) == gone["uri"]:
+            del run["tags"][TAG_MODEL_URI]
+            self._save(run)
 
     def set_alias(self, name, version, alias):
         reg = self._registry()

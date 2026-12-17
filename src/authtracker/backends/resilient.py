@@ -27,7 +27,7 @@ from typing import Any, Callable, Dict, List, Optional
 
 from ..errors import BackendError
 from ..settings import Settings
-from .base import Backend
+from .base import Backend, named
 
 log = logging.getLogger("authtracker")
 
@@ -167,9 +167,9 @@ class ResilientBackend(Backend):
         elif op == "log_artifact":
             self.inner.log_artifact(rid, a["path"])
         elif op == "log_model_dir":
-            self.inner.log_model_dir(rid, a["path"])
+            self.inner.log_model_dir(rid, a["path"], **named(a.get("name", "model")))
         elif op == "log_model_files":
-            self.inner.log_model_files(rid, a["path"])
+            self.inner.log_model_files(rid, a["path"], **named(a.get("name", "model")))
         else:
             raise BackendError(f"Unknown queued op {op!r}")
 
@@ -276,18 +276,18 @@ class ResilientBackend(Backend):
             self._mark_down()
             queue_copy()
 
-    def upload_model(self, op: str, run_id: str, folder: str) -> Optional[str]:
+    def upload_model(self, op: str, run_id: str, folder: str, name: str = "model") -> Optional[str]:
         """`log_model_dir` or `log_model_files` that queues the files if the server is unreachable (returns None)."""
         def queue_copy() -> None:
             dest = self.dir / "files" / str(time.time_ns()) / "model"
             shutil.copytree(folder, dest)
-            self._enqueue(op, {"run_id": run_id, "path": str(dest)})
+            self._enqueue(op, {"run_id": run_id, "path": str(dest), **named(name)})
 
         self.flush()
         if self._entries(False) or self._unresolved(run_id):
             return queue_copy()
         try:
-            return self._retry(lambda: getattr(self.inner, op)(self._res(run_id), folder))
+            return self._retry(lambda: getattr(self.inner, op)(self._res(run_id), folder, **named(name)))
         except _Unreachable:
             self._mark_down()
             return queue_copy()
@@ -313,13 +313,16 @@ class ResilientBackend(Backend):
                           lambda: self.inner.log_model(self._res(run_id), model, flavor, **kwargs),
                           run_id)
 
-    def log_model_dir(self, run_id, local_dir):
+    def log_model_dir(self, run_id, local_dir, name="model"):
         return self._read("log_model_dir",
-                          lambda: self.inner.log_model_dir(self._res(run_id), local_dir), run_id)
+                          lambda: self.inner.log_model_dir(self._res(run_id), local_dir, **named(name)), run_id)
 
-    def log_model_files(self, run_id, local_dir):
+    def log_model_files(self, run_id, local_dir, name="model"):
         return self._read("log_model_files",
-                          lambda: self.inner.log_model_files(self._res(run_id), local_dir), run_id)
+                          lambda: self.inner.log_model_files(self._res(run_id), local_dir, **named(name)), run_id)
+
+    def delete_version(self, name, version):
+        return self._read("delete_version", lambda: self.inner.delete_version(name, version))
 
     def download_model_files(self, name, alias, dst=None):
         return self._read("download_model_files", lambda: self.inner.download_model_files(name, alias, dst))

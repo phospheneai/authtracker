@@ -237,7 +237,7 @@ def set_tags(tags: Mapping[str, Any], *, experiment: bool = False) -> None:
     _target(experiment).set_tags(tags)
 
 
-def log_model(model: Any, *, experiment: bool = False, background: bool = False,
+def log_model(model: Any, *, experiment: bool = False, background: bool = False, name: str = "model",
               **kwargs: Any) -> Union[str, "Future[Optional[str]]"]:
     """Save a model so it can be versioned: register it, give it an alias, load it by alias. Returns its URI.
     The model is stored in MLflow's model section and linked to the run, so the run shows what it produced.
@@ -252,16 +252,20 @@ def log_model(model: Any, *, experiment: bool = False, background: bool = False,
 
     background=True snapshots the model now and uploads it in the background (files, folders, bundles and pickles
     only). It returns a Future of the URI; `register`, `load` and `finish` wait for it.
+
+    `name` is what the model is called in the MLflow UI (default "model"), for example name="detector".
     """
+    if not isinstance(name, str) or not name.strip():
+        raise ValidationError("name must be a non-empty string, for example name='detector'")
     r = _target(experiment)
     is_bundle = kwargs.get("flavor") in (bundle.FLAVOR, bundle.PICKLE_FLAVOR)
     if isinstance(model, (str, os.PathLike)):
         if kwargs:
             raise ValidationError(f"{sorted(kwargs)} only apply to a model object, not to a file or folder")
         if background:
-            return _log_files_model_later(r, os.fspath(model))
+            return _log_files_model_later(r, os.fspath(model), name)
         uploads.wait()
-        return r.log_model_files(model)
+        return r.log_model_files(model, name=name)
     if background:
         if not is_bundle:
             raise ValidationError(
@@ -269,16 +273,16 @@ def log_model(model: Any, *, experiment: bool = False, background: bool = False,
                 "or torch.save the model and pass the file.")
         flavor = kwargs.pop("flavor")
         return _upload_later(r, uploads.BUNDLE, ["model"],
-                             lambda data: r.build_bundle(model, str(data), flavor, **kwargs))
+                             lambda data: r.build_bundle(model, str(data), flavor, **kwargs), model_name=name)
     if experiment and _state is not None and _state.child is not None and not is_bundle:
         raise ValidationError(
             "A model saved with a library flavor can only be logged on the innermost run, so it cannot go to the "
             "experiment while a trial is open. Use flavor='bundle', log it before at.start(), or log it on the trial.")
     uploads.wait()
-    return r.log_model(model, **kwargs)
+    return r.log_model(model, name=name, **kwargs)
 
 
-def _log_files_model_later(run: Run, path: str) -> "Future[Optional[str]]":
+def _log_files_model_later(run: Run, path: str, name: str = "model") -> "Future[Optional[str]]":
     run.check_model_path(path)
 
     def snapshot(data: Path) -> None:
@@ -287,11 +291,11 @@ def _log_files_model_later(run: Run, path: str) -> "Future[Optional[str]]":
         else:
             shutil.copy(path, data)
 
-    return _upload_later(run, uploads.FILES_MODEL, ["model"], snapshot)
+    return _upload_later(run, uploads.FILES_MODEL, ["model"], snapshot, model_name=name)
 
 
 def _upload_later(run: Run, kind: str, names: list, snapshot: Callable[[Path], None],
-                  keep_last: Optional[int] = None) -> Future:
+                  keep_last: Optional[int] = None, model_name: str = "model") -> Future:
     """Copy what is to be uploaded with `snapshot(folder)` now, and upload it in the background."""
     job = uploads.Job(run.settings.queue_dir)
     try:
@@ -299,7 +303,7 @@ def _upload_later(run: Run, kind: str, names: list, snapshot: Callable[[Path], N
     except BaseException:
         job.discard()
         raise
-    return uploads.submit(job, run, uploads.Spec(run.id, run.resume_n, kind, names, keep_last))
+    return uploads.submit(job, run, uploads.Spec(run.id, run.resume_n, kind, names, keep_last, model_name))
 
 
 def save(obj: Any, name: Optional[str] = None, *, experiment: bool = False, background: bool = False,

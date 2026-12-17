@@ -55,7 +55,12 @@ def register(run: Optional[RunRef] = None, name: Optional[str] = None, *,
     info = b.get_run(_run_id(run))
     uri = info["tags"].get(TAG_MODEL_URI)
     if not uri:
-        raise ValidationError("This run has no logged model; call run.log_model(...) first")
+        hint = ""
+        if info["tags"].get(TAG_LEVEL) == "experiment":
+            hint = (" A model logged between at.start(...) and at.finish() belongs to that trial, not to the "
+                    "experiment run at.init returned: register the trial (at.register(trial), the run at.start "
+                    "returned), or the run from at.best_run(...).")
+        raise ValidationError(f"Run {info['run_id']} has no logged model; call at.log_model(...) first.{hint}")
     model = name or info["tags"]["model"]
     if tags:
         return b.register(info["run_id"], model, uri, {k: str(v) for k, v in tags.items()})
@@ -63,7 +68,7 @@ def register(run: Optional[RunRef] = None, name: Optional[str] = None, *,
 
 
 def get_version(name: str, version: Union[str, int] = "production", *, settings=None, backend=None) -> Dict[str, Any]:
-    """Describe one model version: {"name", "version", "run_id", "tags"}.
+    """Describe one model version: {"name", "version", "run_id", "tags", "aliases"}.
 
     `version` is a number, or an alias such as "production" (the default), which is turned into its number.
     """
@@ -98,6 +103,25 @@ def _check_gate(s: Settings, b: Backend, name: str, version: str, to: str) -> No
                 raise PromotionError(
                     f"{s.promote_metric}={value} does not beat current {to!r} "
                     f"(v{current}: {cur_value})")
+
+
+def delete_version(name: str, version: Union[str, int], *, force: bool = False, settings=None, backend=None) -> None:
+    """Permanently delete one model version, and the logged model it was made from.
+
+    The aliases that point at it go too, so a version that an alias such as `production` points at is refused unless
+    `force=True`. A version number is never reused. The run that produced the model is kept.
+    """
+    uploads.wait()
+    _, b = _ctx(settings, backend)
+    number = str(version)
+    if not number.isdigit():
+        raise ValidationError(f"version must be a number (see at.get_version), not {version!r}")
+    held = [a for a in b.version_info(name, number).get("aliases", []) if not a.startswith("previous-")]
+    if held and not force:
+        raise ValidationError(
+            f"Version {number} of {name!r} is used by the alias {held}. Point the alias at another version with "
+            "at.promote first, or pass force=True to delete it anyway.")
+    b.delete_version(name, number)
 
 
 def promote(name: str, version: Union[str, int], to: str, *, settings=None, backend=None) -> None:

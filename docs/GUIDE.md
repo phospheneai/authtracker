@@ -197,6 +197,7 @@ mlflow ui                  # or open your server's address to browse the runs
 | `at.register()` | Creates a model version from the current run (or `at.register(best)`). |
 | `at.promote(model, version, alias)` | Points an alias such as `staging` or `production` at a version. |
 | `at.rollback(model)` | Moves `production` back to the previous version. |
+| `at.delete_version(model, number)` | Permanently deletes a version and its logged model. Refused while an alias points at it, unless `force=True`. |
 | `at.get_version(model, alias_or_number)` | Describes a version: its number, run id and tags (set with `at.register(tags={...})`). |
 | `at.load_model(model, alias)` | Loads a model by alias, never by run id. |
 
@@ -925,8 +926,9 @@ returns a local path. No run needs to be open. Add a file name to fetch just tha
 `at.download("models:/<name>@production/weights.pth")` gets the weights without the code and config around them.
 
 **Notes on a version.** `at.register(best, tags={"backbone_uri": "models:/backbone/3"})` stores tags on the version, and
-`at.get_version("detector")` returns `{"name", "version", "run_id", "tags"}` for the `production` version (or pass a
-number or another alias). It also turns an alias into a version number.
+`at.get_version("detector")` returns `{"name", "version", "run_id", "tags", "aliases"}` for the `production` version (or pass a
+number or another alias). It also turns an alias into a version number. `at.log_model(net, name="detector")` sets
+the name the model has in the MLflow UI (default `model`).
 
 ## Outages
 
