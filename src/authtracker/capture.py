@@ -107,14 +107,17 @@ def _install() -> None:
     tee_err = _Tee(err) if err is not None else None
     patched: List[Tuple[logging.StreamHandler, object]] = []
     for lg in _loggers():
-        for h in lg.handlers:
-            if isinstance(h, logging.StreamHandler):
-                if tee_err is not None and h.stream is err:
-                    patched.append((h, h.stream))
-                    h.stream = tee_err
-                elif tee_out is not None and h.stream is out:
-                    patched.append((h, h.stream))
-                    h.stream = tee_out
+        for h in list(lg.handlers):
+            if not isinstance(h, logging.StreamHandler):
+                continue
+            try:
+                old = h.stream
+                tee = tee_err if old is err else tee_out if old is out else None
+                if tee is not None:
+                    h.stream = tee
+                    patched.append((h, old))
+            except Exception:
+                pass    # a handler whose stream cannot be changed (dill's is read-only): skip it
     if tee_out is not None:
         sys.stdout = tee_out
     if tee_err is not None:
@@ -128,8 +131,11 @@ def _uninstall() -> None:
     if _installed.get("tee_err") is not None and sys.stderr is _installed["tee_err"]:
         sys.stderr = _installed["err"]
     for handler, stream in _installed.get("patched", []):
-        if handler.stream in (_installed["tee_out"], _installed["tee_err"]):
-            handler.stream = stream
+        try:
+            if handler.stream in (_installed["tee_out"], _installed["tee_err"]):
+                handler.stream = stream
+        except Exception:
+            pass
     _installed.clear()
 
 

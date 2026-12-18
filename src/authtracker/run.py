@@ -379,8 +379,14 @@ def _managed(backend: Backend, settings: Settings, experiment_name: str, run_nam
             log_capture = capture.start(os.path.join(log_dir, run._named("output.log")),
                                         periodic=_periodic_upload(backend, run_id),
                                         interval=settings.log_upload_interval)
-        except Exception:
-            log_capture = None   # capturing is a convenience: never stop the run for it
+        except Exception as e:
+            # capturing is a convenience: never stop the run for it, but do say it is off
+            logging.getLogger("authtracker").warning(
+                "Console capture could not start, so there will be no output.log (%s: %s)",
+                type(e).__name__, e)
+            log_capture = None
+            if log_dir:
+                shutil.rmtree(log_dir, ignore_errors=True)
     try:
         if level == "experiment" and settings.capture_env:
             with tempfile.TemporaryDirectory() as d:

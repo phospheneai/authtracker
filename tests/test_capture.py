@@ -140,3 +140,57 @@ def test_crash_keeps_output_and_traceback(tmp_path):
     art = tmp_path / "store" / "artifacts" / rid
     assert "epoch 1 done" in (art / "output.log").read_text()
     assert "boom" in (art / "error.txt").read_text()
+
+
+class _ReadOnlyStreamHandler(logging.StreamHandler):
+    """Like the handler dill adds: `stream` is a property with no setter."""
+
+    _built = False
+
+    def __init__(self):
+        super().__init__(sys.stderr)
+        self._built = True
+
+    @property
+    def stream(self):
+        return sys.stderr
+
+    @stream.setter
+    def stream(self, value):
+        if not self._built:
+            return
+        raise AttributeError("property 'stream' of '_ReadOnlyStreamHandler' object has no setter")
+
+
+def test_a_handler_whose_stream_cannot_be_set_does_not_turn_capture_off(s, tmp_path):
+    lg = logging.getLogger("dill-like")
+    bad = _ReadOnlyStreamHandler()
+    good = logging.StreamHandler()
+    lg.handlers[:] = [bad, good]
+    lg.setLevel(logging.INFO)
+    lg.propagate = False
+    try:
+        at.init("m1", "exp", settings=s)
+        parent = at.current_run()
+        a = at.start("a")
+        print("print survives")
+        lg.info("log line survives")
+        at.finish()
+        text = _output_log(s, a.id, tmp_path)
+    finally:
+        lg.handlers[:] = []
+    assert text is not None
+    assert "print survives" in text and "log line survives" in text
+    assert good.stream is sys.stderr                    # restored after the run
+
+
+def test_a_capture_that_cannot_start_says_so(s, tmp_path, monkeypatch, caplog):
+    def boom(*a, **k):
+        raise OSError("disk full")
+    monkeypatch.setattr(capture, "start", boom)
+    with caplog.at_level(logging.WARNING, logger="authtracker"):
+        at.init("m1", "exp", settings=s)
+        at.start("a")
+        at.finish()
+    assert any("no output.log" in r.getMessage() and "disk full" in r.getMessage()
+               for r in caplog.records)
